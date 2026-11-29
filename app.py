@@ -49,6 +49,17 @@ def index() -> FileResponse:
     return FileResponse(str(STATIC / "index.html"))
 
 
+@app.get("/api/ping")
+def ping() -> dict:
+    """存活探针专用：不碰任何外部依赖。
+
+    /api/health 会真的去探 ollama 和 embedding 服务的连通性，这在无外网的节点上
+    要卡 30 秒以上——拿它当 livenessProbe，Pod 会在就绪之前就被判死。
+    探针只该回答"进程还能不能处理 HTTP"，外部依赖是否可用是业务诊断，不是存活条件。
+    """
+    return {"ok": True}
+
+
 @app.get("/api/health")
 def health() -> dict:
     return {"ollama": llm.health(), "chunks": len(chunk_store())}

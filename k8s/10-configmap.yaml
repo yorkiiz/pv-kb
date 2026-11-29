@@ -12,8 +12,10 @@ data:
   RAG_EMBED_BATCH: "64"
   RAG_EMBED_WORKERS: "8"
   RAG_CHAT_BACKEND: "openai"
-  RAG_CHAT_MODEL: "Qwen/Qwen2.5-7B-Instruct"
+  RAG_CHAT_MODEL: "deepseek-ai/DeepSeek-V3.2"
   RAG_CHAT_BASE: "https://api.siliconflow.cn/v1"
+  # 表格类问题（同一张表里"净利润"和"扣非净利润"只差一行）对模型的行定位能力要求很高，
+  # 实测 Qwen2.5-7B 会取错相邻行，换 DeepSeek-V3.2 后能取对
   # 联网补充检索：auto = 库内召不回才联网。
   # 集群出网走 NAT，如果公司/云上限制了外网访问，这里要改成 off
   RAG_WEB: "auto"

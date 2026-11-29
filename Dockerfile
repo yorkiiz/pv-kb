@@ -19,8 +19,10 @@ WORKDIR /app
 # 依赖单独一层：只改业务代码时这层走缓存，构建从几分钟降到几秒
 # CI（GitHub Actions）在境外，用官方源；如果在本机/国内构建，换成
 #   -i https://mirrors.aliyun.com/pypi/simple/
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# 装的是 requirements-runtime.txt 而不是 requirements.txt：容器里不跑 parse，
+# pymupdf / openpyxl 这些离线依赖没必要进镜像（体积和构建内存都省一半）。
+COPY requirements-runtime.txt ./
+RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ -r requirements-runtime.txt
 
 COPY app.py doctor.py ./
 COPY src/ ./src/

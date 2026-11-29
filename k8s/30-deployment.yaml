@@ -25,7 +25,7 @@ spec:
     spec:
       containers:
         - name: app
-          image: pv-kb:0.1.0
+          image: pv-kb:0.1.1
           # 节点没有公网/没配镜像仓库时必须 IfNotPresent，否则会一直回源拉取
           imagePullPolicy: IfNotPresent
           ports:
@@ -36,35 +36,45 @@ spec:
                 name: pv-kb-config
             - secretRef:
                 name: pv-kb-secret
+          # 探针一律打 /api/ping（纯本地，不探外部依赖）。
+          # 用 /api/health 会去连 ollama 和在线 embedding 服务，在无外网节点上要卡 30 秒以上，
+          # 结果就是 Pod 明明正常却被探针判死。
           # 启动探针：镜像里已经带了索引产物，正常几秒就绪；
           # 给到 60s 是为了容忍节点磁盘慢（本地向量库打开要建 mmap）
           startupProbe:
             httpGet:
-              path: /api/health
+              path: /api/ping
               port: http
-            periodSeconds: 2
-            failureThreshold: 30
+            # 2 核共享 + 镜像刚导入时页缓存是冷的，冷启动实测 40~70 秒；
+            # 一开始给的 60 秒预算不够，Pod 会在 Ready 之前被杀掉重启，形成循环
+            periodSeconds: 5
+            failureThreshold: 60
+            timeoutSeconds: 5
           readinessProbe:
             httpGet:
-              path: /api/health
+              path: /api/ping
               port: http
             periodSeconds: 10
-            timeoutSeconds: 3
+            timeoutSeconds: 8
           livenessProbe:
             httpGet:
-              path: /api/health
+              path: /api/ping
               port: http
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 3
           resources:
+            # 实测稳态 RSS 244MB（cgroup memory.current，含 SQLite 切片库 + Qdrant 本地索引
+            # mmap + Python 运行时 + jieba 词典）。request 320Mi 是为了排得进 2G 的 worker，
+            # limit 600Mi 留了 2.5 倍余量应付报告生成时的多节并发。
             requests:
-              cpu: 300m
-              memory: 1Gi
+              cpu: 200m
+              memory: 320Mi
             limits:
-              # 索引常驻：pv.db 10MB + 向量库 54MB + BM25 pickle，加上 Python 运行时，
-              # 实测峰值 700MB 左右，给 2Gi 留足缓冲，避免 OOMKilled 后无限重启
-              cpu: "2"
-              memory: 2Gi
+              # worker 只有 2G 内存且无 swap：limit 给到 1Gi 时，一旦节点上同时存在
+              # 旧 Pod 和新 Pod（滚动/重启期间），整机会 OOM，连 kubelet 都起不来。
+              # 600Mi 是按实测 RSS 留 1.5 倍余量后的值。
+              cpu: "1"
+              memory: 600Mi
       # 单副本 + 无状态挂载，滚动期间短暂中断可接受（演示场景）
       terminationGracePeriodSeconds: 20
