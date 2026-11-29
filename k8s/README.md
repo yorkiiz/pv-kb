@@ -68,7 +68,7 @@ kubectl apply -f k8s/00-namespace.yaml -f k8s/10-configmap.yaml
 kubectl -n pv-kb create secret generic pv-kb-secret \
   --from-literal=RAG_EMBED_KEY=sk-xxx --from-literal=RAG_CHAT_KEY=sk-xxx
 
-# 证书：域名还没配时先用自签，浏览器会告警，验证链路够用
+# 证书：先用自签把链路跑通，再换成 Let's Encrypt（正式流程见 docs/tls.md）
 openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
   -keyout pv.key -out pv.crt -subj '/CN=pv.zyjnck.cn' \
   -addext 'subjectAltName=DNS:pv.zyjnck.cn'
@@ -84,21 +84,22 @@ kubectl -n pv-kb patch deploy pv-kb --type merge -p \
 ## 5. 验证（实测数据）
 
 ```bash
-curl -sk -H "Host: pv.zyjnck.cn" https://47.98.20.61/api/ping     # 0.13s
-curl -sk -H "Host: pv.zyjnck.cn" https://47.98.20.61/api/stats    # 4547 切片 / 7 文档 / 56 节点图
+curl -s https://pv.zyjnck.cn/api/ping                              # 0.03s
+curl -s https://pv.zyjnck.cn/api/stats                             # 4547 切片 / 7 文档 / 56 节点图
 
-curl -sk -X POST -H "Host: pv.zyjnck.cn" -H "Content-Type: application/json" \
+curl -s -X POST -H "Content-Type: application/json" \
   -d '{"query":"天合光能第四季度扣除非经常性损益后的净利润是多少"}' \
-  https://47.98.20.61/api/ask
+  https://pv.zyjnck.cn/api/ask
 ```
 
 | 项 | 结果 |
 |---|---|
-| 问答耗时 | 8.3 ~ 10.8 秒（在线生成，比本地 7B 的 18~30 秒快） |
+| 问答耗时 | 6.2 ~ 10.8 秒（在线生成，比本地 7B 的 18~30 秒快） |
 | 答案 | -3,081,882,965.81 元，`grounded=true`，`mismatched=[]` |
 | 角标 | 天合光能 · 八、2025 年分季度主要财务数据 · P10 |
 | 容器内存 | 244MB（cgroup `memory.current`） |
 | 冷启动 | 有页缓存 11 秒；冷页缓存 40~70 秒 |
+| HTTPS | Let's Encrypt，`ssl_verify=0`，到期 2027-02-27 |
 
 ## 6. 事故记录：limit 1Gi 把 2G 节点压垮
 
@@ -123,8 +124,17 @@ Ready   Unknown   Kubelet stopped posting node status.
 拿它当 `livenessProbe` 会让正常运行的 Pod 被判死。所以镜像里加了 `/api/ping`（纯本地，131ms），
 所有探针都打它。外部依赖是否可用属于业务诊断，不是存活条件。
 
-## 8. 待办
+## 8. 访问入口与证书
 
-- **DNS**：`pv.zyjnck.cn` 目前没有 A 记录，需加 `A → 47.98.20.61`；没配之前可在本机 hosts 里
-  写 `47.98.20.61 pv.zyjnck.cn` 先看效果。
-- **证书**：现在是自签，浏览器会告警。现有证书只覆盖 `mall.` / `api.` / 根域，没有 `pv.`，需要单独签一张。
+- **DNS**：`pv.zyjnck.cn` → `A 47.98.20.61`，已验证解析生效。
+- **证书**：Let's Encrypt（acme.sh + HTTP-01），2026-11-29 签发，到期 2027-02-27，
+  每日 03:17 由 `tools/renew-cert.sh` 自动检查续期。完整流程与三个坑见 `docs/tls.md`。
+
+```bash
+echo | openssl s_client -connect 47.98.20.61:443 -servername pv.zyjnck.cn 2>/dev/null \
+  | openssl x509 -noout -issuer -enddate
+# issuer=C = US, O = Let's Encrypt, CN = YR2
+```
+
+- **待办**：`default` 命名空间有几个 Terminating 了 15~35 天的旧商城 Pod（节点异常留下的僵尸对象），
+  可以清一下；集群里那 13 题答案回归还没跑（生成模型从本地 7B 换成 DeepSeek-V3.2，答案取向会变）。

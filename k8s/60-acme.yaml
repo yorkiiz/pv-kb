@@ -1,0 +1,74 @@
+# ACME HTTP-01 挑战通道：给 Let's Encrypt 用
+#
+# 为什么需要它：pv-kb.cn 的 ingress 带 TLS，ingress-nginx 对 80 端口默认 308 跳 HTTPS，
+# Let's Encrypt 跟随跳转会撞上自签证书 → 校验必失败。
+# 所以单独一条 ingress 放行 /.well-known/acme-challenge/ 且关掉跳转。
+#
+# 挑战目录用 hostPath 挂到 slave2 的 /root/acme-web，因为 acme.sh 跑在 slave2
+# （master 有 control-plane 污点，且 worker 里只有 slave1/slave2，slave1 没有外网）。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: acme-web
+  namespace: pv-kb
+  labels:
+    app: acme-web
+spec:
+  nodeSelector:
+    kubernetes.io/hostname: slave2
+  containers:
+    - name: web
+      # 复用业务镜像里的 python：worker 上没有单独的 python 基础镜像
+      image: pv-kb:0.1.1
+      imagePullPolicy: IfNotPresent
+      command: ["python", "-m", "http.server", "8080", "-d", "/srv"]
+      ports:
+        - containerPort: 8080
+      volumeMounts:
+        - name: webroot
+          mountPath: /srv
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 200m
+          memory: 96Mi
+  volumes:
+    - name: webroot
+      hostPath:
+        path: /root/acme-web
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: acme-web
+  namespace: pv-kb
+spec:
+  selector:
+    app: acme-web
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: pv-kb-acme
+  namespace: pv-kb
+  annotations:
+    # 关键：这条路径不能跳 HTTPS，否则 HTTP-01 校验拿不到 token
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: pv.zyjnck.cn
+      http:
+        paths:
+          - path: /.well-known/acme-challenge/
+            pathType: Prefix
+            backend:
+              service:
+                name: acme-web
+                port:
+                  number: 8080
