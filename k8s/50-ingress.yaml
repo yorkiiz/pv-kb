@@ -1,0 +1,32 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: pv-kb
+  namespace: pv-kb
+  annotations:
+    # 这两行不是凑数的：报告生成实测 80~190 秒，而 ingress-nginx 默认
+    # proxy_read_timeout 是 60 秒，不调必然 504——前端会显示"生成失败"，
+    # 后端日志却一切正常，很容易误判成模型超时。
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    # 问答请求体会带历史对话，默认 1m 够用，这里显式写出来便于排查 413
+    nginx.ingress.kubernetes.io/proxy-body-size: "4m"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - pv.zyjnck.cn
+      # 证书放 pv-kb 命名空间，不要复用商城的 Secret（跨命名空间引用不了）：
+      #   kubectl -n pv-kb create secret tls pv-kb-tls --cert=fullchain.pem --key=privkey.pem
+      secretName: pv-kb-tls
+  rules:
+    - host: pv.zyjnck.cn
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: pv-kb-svc
+                port:
+                  number: 8000

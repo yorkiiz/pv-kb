@@ -1,0 +1,19 @@
+# 非敏感配置。注意集群里没有 ollama，chat 必须走在线模型——
+# 否则每个 /api/ask 都会连 127.0.0.1:11434 失败，症状是"检索有证据但生成报错"。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pv-kb-config
+  namespace: pv-kb
+data:
+  RAG_EMBED_BACKEND: "openai"
+  RAG_EMBED_MODEL: "Qwen/Qwen3-Embedding-0.6B"
+  RAG_EMBED_BASE: "https://api.siliconflow.cn/v1"
+  RAG_EMBED_BATCH: "64"
+  RAG_EMBED_WORKERS: "8"
+  RAG_CHAT_BACKEND: "openai"
+  RAG_CHAT_MODEL: "Qwen/Qwen2.5-7B-Instruct"
+  RAG_CHAT_BASE: "https://api.siliconflow.cn/v1"
+  # 联网补充检索：auto = 库内召不回才联网。
+  # 集群出网走 NAT，如果公司/云上限制了外网访问，这里要改成 off
+  RAG_WEB: "auto"

@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: pv-kb-svc
+  namespace: pv-kb
+  labels:
+    app: pv-kb
+spec:
+  type: ClusterIP
+  selector:
+    app: pv-kb
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

@@ -3,6 +3,10 @@
 .env
 .env.*
 !.env.example
+# k8s 真实 Secret（apply 用）与 kubeconfig
+k8s/20-secret.yaml
+k8s/*kubeconfig*
+k8s/*.pem
 
 # ---------------- 运行产物（可重建） ----------------
 # 460MB / 16000+ 小文件，纯缓存，重建时自动生成

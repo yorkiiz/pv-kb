@@ -311,6 +311,8 @@ Windows 下可以直接 `start.bat`，它会检查环境、拉起 ollama、再�
 也可以 `docker build -t pv-kb . && docker run -p 8000:8000 pv-kb`——
 镜像里直接放索引产物，所以**必须先建好索引再 build**，否则容器起来检索全空。
 
+部署到自建 Kubernetes 集群（无镜像仓库的离线分发、Ingress 超时、单副本限制）见 `k8s/README.md`。
+
 自检（索引条数、embedding 模型与索引是否同一份、图谱与切片是否对得上，共 15 项）：
 
 ```bash

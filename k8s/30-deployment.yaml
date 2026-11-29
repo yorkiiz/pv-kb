@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pv-kb
+  namespace: pv-kb
+  labels:
+    app: pv-kb
+spec:
+  # 必须是 1。Qdrant 本地文件模式对 data/qdrant 加独占文件锁，
+  # 第二个 Pod 起来会抛 "already accessed by another instance"，
+  # 或者更糟——静默拿到空索引，检索全空但不报错。
+  # 要扩副本只能先切 Qdrant 服务端模式（设 QDRANT_URL）。
+  replicas: 1
+  strategy:
+    # 先停后起：两个 Pod 同时存在会在同一节点上抢同一份索引目录（如果挂了宿主机卷）。
+    # 单副本本来就没有滚动更新的必要，Recreate 最省事。
+    type: Recreate
+  selector:
+    matchLabels:
+      app: pv-kb
+  template:
+    metadata:
+      labels:
+        app: pv-kb
+    spec:
+      containers:
+        - name: app
+          image: pv-kb:0.1.0
+          # 节点没有公网/没配镜像仓库时必须 IfNotPresent，否则会一直回源拉取
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: pv-kb-config
+            - secretRef:
+                name: pv-kb-secret
+          # 启动探针：镜像里已经带了索引产物，正常几秒就绪；
+          # 给到 60s 是为了容忍节点磁盘慢（本地向量库打开要建 mmap）
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 300m
+              memory: 1Gi
+            limits:
+              # 索引常驻：pv.db 10MB + 向量库 54MB + BM25 pickle，加上 Python 运行时，
+              # 实测峰值 700MB 左右，给 2Gi 留足缓冲，避免 OOMKilled 后无限重启
+              cpu: "2"
+              memory: 2Gi
+      # 单副本 + 无状态挂载，滚动期间短暂中断可接受（演示场景）
+      terminationGracePeriodSeconds: 20
