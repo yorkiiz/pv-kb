@@ -30,7 +30,7 @@ master: scp 回证书 → kubectl create secret tls pv-kb-tls
 3. **acme.sh 别用 `--install`**。它的安装脚本会 `cp acme.sh`（依赖当前目录），
    直接 `curl -o /root/.acme.sh/acme.sh` 再 `chmod +x` 最省事。
 
-另外：镜像复用 `pv-kb:0.1.1`（里面就有 python），worker 上并没有 `python:3.11-slim`，
+另外：镜像复用 `pv-kb:0.1.2`（里面就有 python），worker 上并没有 `python:3.11-slim`，
 不用为这件事再分发一次基础镜像。
 
 ## 首次签发

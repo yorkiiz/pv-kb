@@ -19,7 +19,7 @@ spec:
   containers:
     - name: web
       # 复用业务镜像里的 python：worker 上没有单独的 python 基础镜像
-      image: pv-kb:0.1.1
+      image: pv-kb:0.1.2
       imagePullPolicy: IfNotPresent
       command: ["python", "-m", "http.server", "8080", "-d", "/srv"]
       ports:

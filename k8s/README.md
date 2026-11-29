@@ -42,9 +42,9 @@ ctr -n k8s.io run --rm --net-host \
 # ④ 组装并导入
 python3 tools/pack_image.py \
   --base docker.1panel.live/library/python:3.11-slim \
-  --stage /root/stage --ref docker.io/library/pv-kb:0.1.1 \
-  --out /root/pv-kb-0.1.1.tar
-ctr -n k8s.io images import --platform linux/amd64 /root/pv-kb-0.1.1.tar
+  --stage /root/stage --ref docker.io/library/pv-kb:0.1.2 \
+  --out /root/pv-kb-0.1.2.tar
+ctr -n k8s.io images import --platform linux/amd64 /root/pv-kb-0.1.2.tar
 ```
 
 镜像 131MB（运行时依赖 185MB 压到 88MB，索引产物 77MB）。
@@ -54,9 +54,9 @@ ctr -n k8s.io images import --platform linux/amd64 /root/pv-kb-0.1.1.tar
 worker 无外网，只能从 master 传：
 
 ```bash
-scp /root/pv-kb-0.1.1.tar root@172.16.60.21:/root/     # slave2
-scp /root/pv-kb-0.1.1.tar root@172.16.60.22:/root/     # slave1
-ssh root@172.16.60.21 "ctr -n k8s.io images import --platform linux/amd64 /root/pv-kb-0.1.1.tar"
+scp /root/pv-kb-0.1.2.tar root@172.16.60.21:/root/     # slave2
+scp /root/pv-kb-0.1.2.tar root@172.16.60.22:/root/     # slave1
+ssh root@172.16.60.21 "ctr -n k8s.io images import --platform linux/amd64 /root/pv-kb-0.1.2.tar"
 ```
 
 ## 4. 部署

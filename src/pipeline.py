@@ -17,7 +17,7 @@ from src.generate.answer import answer as generate_answer
 from src.generate.report import generate as generate_report
 from src.index.store import chunk_store  # noqa: F401  （对 app.py 保持向后兼容的导出）
 from src.retrieve import graph_rag, hybrid, router, web
-from src.retrieve.rewrite import normalize
+from src.retrieve.rewrite import expand_intent, normalize
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -141,7 +141,10 @@ def ask(query: str, top_k: int = 6, use_web: bool | None = None) -> dict:
     # 实体归一：把「隆基」补成「隆基绿能」。路由、图链接、重排三处都靠全称做
     # 子串匹配，不归一的话简称会让这三处同时失配。
     nz = normalize(query)
-    nq = nz["query"]
+    # 术语扩展：把「是否盈利」「赚了多少钱」补成「净利润」，否则 BM25
+    # 只会命中「是否履行完毕」那类叙述章节，财务汇总表进不了 top-k。
+    ie = expand_intent(nz["query"])
+    nq = ie["query"]
     rt = router.route(nq)
 
     hy, gr, cand = _retrieve(nq, rt, top_k)
@@ -167,7 +170,7 @@ def ask(query: str, top_k: int = 6, use_web: bool | None = None) -> dict:
     return {
         "query": query,
         "normalize": {"query": nq, "entities": nz["entities"],
-                      "changed": nz["changed"]},
+                      "changed": nz["changed"], "intent": ie["terms"]},
         "route": rt,
         "hybrid": {
             "stats": hy["stats"],
@@ -202,7 +205,10 @@ def report(query: str, top_k: int = 10, sections: int | None = None,
     """报告出口。检索走 hybrid + graph 的并集，证据池一次建好，四节共用编号。"""
     t0 = time.time()
     nz = normalize(query)
-    nq = nz["query"]
+    # 术语扩展：把「是否盈利」「赚了多少钱」补成「净利润」，否则 BM25
+    # 只会命中「是否履行完毕」那类叙述章节，财务汇总表进不了 top-k。
+    ie = expand_intent(nz["query"])
+    nq = ie["query"]
     rt = router.route(nq)
 
     hy, gr, cand = _retrieve(nq, rt, top_k)
@@ -215,7 +221,8 @@ def report(query: str, top_k: int = 10, sections: int | None = None,
 
     return {
         "query": query,
-        "normalize": {"query": nq, "entities": nz["entities"], "changed": nz["changed"]},
+        "normalize": {"query": nq, "entities": nz["entities"],
+                      "changed": nz["changed"], "intent": ie["terms"]},
         "route": rt,
         "hybrid": {"stats": hy["stats"],
                    "bm25_top": hy["bm25_hits"][:6],
