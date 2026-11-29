@@ -90,38 +90,95 @@ def normalize(query: str, companies: list[str] | None = None) -> dict:
     return {"query": out, "entities": hit, "changed": out != query}
 
 
-# 口语财务词 → 报表术语。只用于检索，不改写返回给用户的 query。
+# ---------------------------------------------------------------- 意图 → 报表术语
 #
-# 【为什么必须做】
-# 年报里不存在「是否盈利」「赚了多少钱」这种说法，写的是
-# 「归属于上市公司股东的净利润」。实测「大全能源2025年是否盈利」：
-# BM25 命中 44 条，排第一的是 P94「承诺事项履行情况」——那里全是
-# 「是否履行完毕」「是否及时」，全靠「是否」两个字挣分；
-# 真正的答案在 P8 的汇总表（净利润 -112,916.79 万元），排在 10 名之外。
-# 同一件事问成「净利润是多少」，P8 立刻是第 1 名。
+# 【这一层真正解决的是什么】
+# 不是同义词词典，是**词汇鸿沟（vocabulary gap）**。用户说「盈利 / 赚钱 / 日子好过吗」，
+# 年报只写「归属于上市公司股东的净利润」。实测「大全能源2025年是否盈利」：
+# BM25 命中 44 条，第一名是 P94「承诺事项履行情况」——那里全是
+# 「是否履行完毕」「是否及时」，全靠「是否」两个字挣分；真正的答案在 P8
+# 汇总表（净利润 -112,916.79 万元），落在 10 名之外。
+# 「盈利」df=44、IDF 高，但它出现在「是否实现盈利」这类叙述里，不在表里 ——
+# 词面匹配分不清「提到概念」和「给出数字」，这是 BM25 的固有边界。
 #
-# 同一个词（盈利）在语料里 df=44，IDF 高，看起来该给高分，
-# 但它出现在「是否实现盈利」这类叙述里，不在表里 —— 词面匹配
-# 无法区分「提到概念」和「给出数字」，这是 BM25 的固有边界。
+# 【为什么不能只靠枚举词表】
+# 口语表达是开放的：「这年干得怎么样」「有没有赚到」「是不是不行了」「进账如何」
+# 永远枚举不完；每补一个词就多一条维护负担，而评测集只有 13 题、其中 3 题是
+# 照着已发现的 bug 出的，漏掉的新问法根本测不出来（见 README §7 的可信度边界）。
+# 所以词表降级为「精确加速器」，另加一层**按问句形态兜底**：
+#   判定为「对公司经营结果的是非 / 程度提问」且 query 没有自带明确指标词
+#   → 注入核心财务指标组（净利润 + 营业收入）。
+# 覆盖率由「财报有哪些指标」这个 schema 决定，不由「用户会怎么说」决定。
+#
+# 【为什么不交给 LLM 改写】
+# 模型不知道库里有哪些词面，容易扩出更不沾边的词；还多一次 API 调用、
+# 6 秒延迟和一个失败点。这一步是确定性的，该由代码做 —— 和项目里
+# 「数值不让模型算、排行交给图谱」是同一个原则。
 PROFIT_WORDS = ("盈利", "赚钱", "挣钱", "赚了", "挣了", "亏损", "亏了", "赔钱",
                 "净利润为正", "净利润为负", "业绩怎么样")
 REVENUE_WORDS = ("营收", "营业额", "收入多少", "卖了多少")
+CASH_WORDS = ("现金流", "现金紧张", "账上没钱", "回款", "手头紧")
+DEBT_WORDS = ("负债", "欠债", "杠杆", "还得起")
 
+# 精确映射：命中口语词就追加对应报表术语（原有行为，保留）
 INTENT_TERMS: tuple[tuple[tuple[str, ...], str], ...] = (
     (PROFIT_WORDS, "净利润"),
     (REVENUE_WORDS, "营业收入"),
+    (CASH_WORDS, "经营活动产生的现金流量净额"),
+    (DEBT_WORDS, "资产负债率"),
 )
+
+# 年报「主要会计数据和财务指标」表里必有的两行。7 家公司的汇总表都含它们，
+# 顶上来的是整张表，不是一个孤立数字。
+FALLBACK_TERMS = ("净利润", "营业收入")
+
+# 用户已自带明确检索词时不兜底，避免把「产能 / TOPCon / 出货量」这类题带偏。
+# 这组是「领域名词」而非禁用词：命中即说明 query 已有可命中的词面。
+EXPLICIT_TERMS = (
+    "净利润", "营业收入", "营业总收入", "扣除非经常性损益", "毛利率", "每股收益",
+    "资产负债率", "现金流量", "净资产收益率", "研发", "分红", "派息", "股息",
+    "产能", "产量", "出货", "装机", "硅片", "组件", "电池片", "硅料", "多晶硅",
+    "TOPCon", "HJT", "BC", "钙钛矿", "逆变器", "储能", "价格", "成本",
+    "收入", "利润", "营收", "营业额", "同比", "增长", "下降",
+    # 产业链 / 技术 / 位置类问题本来就不该往财务表上引
+    "产业链", "环节", "上游", "下游", "传导", "位置", "布局", "技术路线",
+)
+
+# 是非 / 程度 / 好坏类句式的形态标记。不枚举具体说法，靠句式识别。
+# 注意：**不把问号当标记** —— 中文里带「？」的问题太多了，
+# 「隆基绿能处于产业链什么位置？」也会被误判成经营结果提问。
+JUDGMENT_MARKERS = ("吗", "是否", "有没有", "是不是", "怎么样", "怎样", "如何",
+                    "好不好", "行不行", "算不算", "会不会", "赚没", "亏没")
+
+
+def _is_judgment(query: str) -> bool:
+    return any(m in query for m in JUDGMENT_MARKERS)
+
+
+def _has_explicit_term(query: str) -> bool:
+    return any(t in query for t in EXPLICIT_TERMS)
 
 
 def expand_intent(query: str) -> dict:
-    """把口语财务词补成报表术语。幂等：已含术语时不重复追加。"""
+    """把口语财务词补成报表术语；未命中词表但属于经营结果问法时按形态兜底。
+
+    幂等：已含术语不重复追加。只改检索 query，不改写返回给用户的原始 query。
+    `fallback` 供 trace 区分「精确命中」与「形态兜底」，便于统计覆盖率。
+    """
     terms: list[str] = []
     for words, term in INTENT_TERMS:
         if term not in query and any(w in query for w in words):
             terms.append(term)
+
+    fallback = False
+    if not terms and _is_judgment(query) and not _has_explicit_term(query):
+        terms = [t for t in FALLBACK_TERMS if t not in query]
+        fallback = bool(terms)
+
     if not terms:
-        return {"query": query, "terms": [], "changed": False}
-    return {"query": query + " " + " ".join(terms), "terms": terms, "changed": True}
+        return {"query": query, "terms": [], "changed": False, "fallback": False}
+    return {"query": query + " " + " ".join(terms),
+            "terms": terms, "changed": True, "fallback": fallback}
 
 
 def rewrite_llm(query: str, companies: list[str] | None = None) -> dict:

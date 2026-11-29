@@ -52,6 +52,53 @@ def deprioritize(cand: list[dict]) -> list[dict]:
     return sorted(cand, key=lambda x: -x.get("final", 0.0))
 
 
+# 7 家公司年报都有这张汇总表，章节名固定（各家序号不同、关键字一致）：
+#   大全 P8「六、近三年主要会计数据和财务指标」、天合 P8、隆基 P13、阳光 P9 …
+# 经营结果类问法不必靠 BM25 碰运气命中它，按 (doc_id, section) 查是确定性的。
+FINANCIAL_SUMMARY_HINTS = ("主要会计数据", "分季度主要财务")
+
+
+def _pin_financial_summary(cand: list[dict], hy: dict,
+                           rt: dict, intent: dict | None) -> list[dict]:
+    """经营结果类问法：把该公司年报的汇总表直接钉进证据池。
+
+    词表 / 术语追加终究还是词面匹配，有残余漏网：实测「天合光能业绩还行吗」
+    注入「净利润 营业收入」后，按公司过滤的 BM25 top-5 依然没有汇总表。
+    这一层改成结构化召回 —— 只要点名单家公司 + 命中经营结果意图，
+    就用 doc_id + section 直接取表。覆盖率由财报结构决定，不由用户说法决定，
+    也不随 embedding 版本、IDF 分布变化而翻面。
+
+    钉入发生在 deprioritize 之后，并显式记在 hy.stats.pinned：
+    trace 里能看出「这块不是检索排上来的，是系统按结构补的」，不伪装成召回。
+    """
+    hy["stats"]["pinned"] = 0
+    ents = rt.get("entities") or []
+    solo = (ents[0] if len(ents) == 1
+            and rt["strategy"] not in ("chain", "multi_doc", "report") else None)
+    if not solo or not intent:
+        return cand
+    if not (intent.get("fallback") or intent.get("terms")):
+        return cand
+
+    from src.index.store import find_sections
+    pinned = find_sections(solo, FINANCIAL_SUMMARY_HINTS, limit=3)
+    if not pinned:
+        return cand
+    seen = {c["chunk_id"] for c in cand}
+    extra = []
+    for p in pinned:
+        if p["chunk_id"] in seen:
+            continue
+        d = dict(p)
+        d.setdefault("final", 0.0)
+        d.setdefault("features", {})
+        d["pinned"] = True
+        extra.append(d)
+        seen.add(p["chunk_id"])
+    hy["stats"]["pinned"] = len(extra)
+    return extra + list(cand)
+
+
 def _retrieve(nq: str, rt: dict, top_k: int) -> tuple[dict, dict | None, list[dict]]:
     """按策略取候选块 + 图谱事实。两条出口共用。"""
     if rt["strategy"] == "multi_doc":
@@ -148,6 +195,7 @@ def ask(query: str, top_k: int = 6, use_web: bool | None = None) -> dict:
     rt = router.route(nq)
 
     hy, gr, cand = _retrieve(nq, rt, top_k)
+    cand = _pin_financial_summary(cand, hy, rt, ie)
 
     if rt["strategy"] in ("hybrid_diverse", "graph"):
         cand = diversify(cand, per_doc=2, top_k=top_k)
@@ -170,7 +218,8 @@ def ask(query: str, top_k: int = 6, use_web: bool | None = None) -> dict:
     return {
         "query": query,
         "normalize": {"query": nq, "entities": nz["entities"],
-                      "changed": nz["changed"], "intent": ie["terms"]},
+                      "changed": nz["changed"], "intent": ie["terms"],
+                      "intent_fallback": ie.get("fallback", False)},
         "route": rt,
         "hybrid": {
             "stats": hy["stats"],
@@ -212,6 +261,7 @@ def report(query: str, top_k: int = 10, sections: int | None = None,
     rt = router.route(nq)
 
     hy, gr, cand = _retrieve(nq, rt, top_k)
+    cand = _pin_financial_summary(cand, hy, rt, ie)
     wres = _web_retrieve(nq, rt, use_web, max_chunks=3)
     cand = _merge_web(cand, wres, top_k)
     facts = gr["facts"][:18] if gr else []
@@ -222,7 +272,8 @@ def report(query: str, top_k: int = 10, sections: int | None = None,
     return {
         "query": query,
         "normalize": {"query": nq, "entities": nz["entities"],
-                      "changed": nz["changed"], "intent": ie["terms"]},
+                      "changed": nz["changed"], "intent": ie["terms"],
+                      "intent_fallback": ie.get("fallback", False)},
         "route": rt,
         "hybrid": {"stats": hy["stats"],
                    "bm25_top": hy["bm25_hits"][:6],

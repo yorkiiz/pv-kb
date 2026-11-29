@@ -233,6 +233,41 @@ def doc_ids() -> list[str]:
         "SELECT doc_id FROM chunks GROUP BY doc_id ORDER BY MIN(seq)")]
 
 
+def find_sections(doc_id_prefix: str, hints: tuple[str, ...],
+                  limit: int = 4) -> list[dict]:
+    """按公司 + 章节名关键字直接取切片：确定性召回，不走 BM25。
+
+    年报汇总表各家章节序号不同 —— 大全「六、近三年主要会计数据和财务指标」、
+    阳光「五、主要会计数据和财务指标」、隆基「七、…」，但关键字一致。
+    用 LIKE 而非精确等值，一套规则才能覆盖 7 家。
+
+    这条 SQL 正是 store.py 开头说的第 3 个理由（「没有条件查询」）：
+    经营结果类问题不必赌 IDF 能不能把那张表顶进 top-k。
+    """
+    if not hints:
+        return []
+    c = _conn()
+    sql = (f"SELECT {', '.join(COLS)} FROM chunks "
+           "WHERE doc_id LIKE ? AND section LIKE ? ORDER BY seq LIMIT ?")
+    per = max(1, (limit + len(hints) - 1) // len(hints))
+    buckets = [[_dict(r) for r in c.execute(
+        sql, (doc_id_prefix + "%", f"%{h}%", per)).fetchall()]
+        for h in hints]
+
+    # 交错取，而不是把结果按 seq 排完再截前 N：
+    # 一张跨页表格会被切成多个连续切片，按 seq 取会全落进同一个 section，
+    # 另一个关键字代表的整张表反而一块都进不了证据池。
+    out, seen = [], set()
+    for i in range(per):
+        for b in buckets:
+            if i < len(b) and b[i]["chunk_id"] not in seen:
+                out.append(b[i])
+                seen.add(b[i]["chunk_id"])
+            if len(out) >= limit:
+                return out
+    return out[:limit]
+
+
 def neighbors(chunk_id: str, before: int = 2, after: int = 2) -> dict:
     """取同一份文档里 seq 相邻的切片，用于原文抽屉的上下文高亮。
 
