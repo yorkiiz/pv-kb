@@ -46,3 +46,6 @@ venv/
 .DS_Store
 Thumbs.db
 *.log
+
+# 本地截图/预览产物
+.tmp/
