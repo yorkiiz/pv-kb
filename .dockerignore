@@ -1,0 +1,14 @@
+# 镜像里不需要的东西：这些都不影响运行时，但会让 build context 从 25MB 涨到 600MB
+.env
+.env.*
+data/embed_cache/
+data/blocks.jsonl
+data/_backup_*/
+文档/
+.git/
+.vscode/
+.idea/
+__pycache__/
+*.py[cod]
+.venv/
+*.log

@@ -1,0 +1,24 @@
+# 混合检索 + 知识图谱 RAG 演示项目
+# 安装： python -m venv .venv && .venv\Scripts\python -m pip install -r requirements.txt
+# 国内加速： -i https://mirrors.aliyun.com/pypi/simple/
+
+# 文档解析
+pymupdf==2.1
+pymupdf4llm==2.1
+python-docx==1.2.0
+openpyxl==3.1.5
+
+# 检索与索引
+jieba==0.42.1
+# numpy 2.5+ 只支持 Python>=3.12；这里取 2.4.x，保证 3.11 也能装。
+# 本项目只用到归一化/余弦距离这类基础接口，2.x 全系兼容。
+numpy>=2.0,<2.5
+qdrant-client==1.20.0
+# networkx 3.7 要求 Python>=3.12，3.6.1 是支持 3.11 的最新版
+networkx>=3.4,<3.7
+
+# 服务与模型调用
+requests==2.34.2
+fastapi==0.165.0
+uvicorn==0.54.0
+python-multipart==0.0.34

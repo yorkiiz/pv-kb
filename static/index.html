@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>光伏产业知识库 · 溯源角标</title>
+<style>
+  :root{
+    --bg:#faf9f7; --card:#ffffff; --line:#e6e3dd; --line2:#efede8;
+    --ink:#1f1d1a; --ink2:#5f5e5a; --ink3:#8b8983;
+    --blue:#185fa5; --blue-bg:#e6f1fb; --blue-line:#b5d4f4;
+    --teal:#0f6e56; --teal-bg:#e1f5ee; --teal-line:#9fe1cb;
+    --amber:#854f0b; --amber-bg:#faeeda; --amber-line:#fac775;
+    --purple:#534ab7; --purple-bg:#eeedfe;
+    --red:#a32d2d; --red-bg:#fcebeb;
+    --hl:#fff3c4;
+    --radius:12px;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);
+    font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:14px;line-height:1.6;
+  }
+  .wrap{max-width:900px;margin:0 auto;padding:32px 24px 120px}
+  header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+  h1{font-size:19px;font-weight:500;margin:0 0 4px}
+  .sub{color:var(--ink2);font-size:13px}
+  .badges{display:flex;gap:8px;flex-wrap:wrap}
+  .badge{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px 11px;font-size:12px;color:var(--ink2)}
+  .badge b{color:var(--ink);font-weight:500}
+
+  .ask{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:18px}
+  .ask-row{display:flex;gap:10px}
+  textarea{flex:1;resize:none;height:56px;padding:14px;border:1px solid var(--line);border-radius:9px;font:inherit;font-size:14px;background:#fff;color:var(--ink)}
+  textarea:focus{outline:none;border-color:var(--blue-line);box-shadow:0 0 0 3px var(--blue-bg)}
+  .btns{display:flex;flex-direction:column;gap:6px}
+  button{padding:0 18px;border:none;border-radius:9px;font:inherit;font-size:13px;cursor:pointer;transition:opacity .15s;white-space:nowrap;height:25px}
+  button:hover{opacity:.85}
+  button:disabled{opacity:.4;cursor:default}
+  .btn-primary{background:var(--ink);color:#fff}
+  .btn-ghost{background:var(--bg);color:var(--ink2);border:1px solid var(--line)}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .chip{font-size:12px;padding:5px 11px;border-radius:999px;cursor:pointer;background:var(--bg);border:1px solid var(--line);color:var(--ink2)}
+  .chip:hover{border-color:var(--ink3);color:var(--ink)}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:16px;overflow:hidden}
+  .card-h{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line2);font-size:13px;font-weight:500;flex-wrap:wrap}
+  .card-b{padding:20px 22px}
+  .tag{font-size:11px;padding:2px 8px;border-radius:999px;font-weight:400}
+  .t-blue{background:var(--blue-bg);color:var(--blue)}
+  .t-teal{background:var(--teal-bg);color:var(--teal)}
+  .t-amber{background:var(--amber-bg);color:var(--amber)}
+  .t-gray{background:var(--bg);color:var(--ink2);border:1px solid var(--line)}
+  .t-red{background:var(--red-bg);color:var(--red)}
+
+  h2.sec{font-size:15px;font-weight:500;margin:0 0 8px;padding-left:10px;border-left:3px solid var(--blue)}
+  .sec-body{font-size:14.5px;line-height:1.95;color:var(--ink)}
+  .sec + .sec{margin-top:26px;padding-top:24px;border-top:1px dashed var(--line2)}
+
+  sup.cite{
+    display:inline-block;min-width:15px;height:15px;line-height:15px;padding:0 4px;
+    margin-left:2px;border-radius:4px;font-size:10.5px;font-weight:500;
+    background:var(--blue-bg);color:var(--blue);border:1px solid var(--blue-line);
+    cursor:pointer;vertical-align:super;text-align:center;transition:all .12s;
+  }
+  sup.cite:hover{background:var(--blue);color:#fff;border-color:var(--blue)}
+  sup.cite.g{background:var(--teal-bg);color:var(--teal);border-color:var(--teal-line)}
+  sup.cite.g:hover{background:var(--teal);color:#fff}
+  sup.cite.inf{background:#fff;color:var(--ink3);border:1px dashed var(--ink3);font-style:italic}
+  sup.cite.inf:hover{background:var(--ink3);color:#fff;border-style:solid}
+  sup.cite.bad{background:var(--red-bg);color:var(--red);border-color:#f0c5c5;text-decoration:line-through}
+  sup.cite.fix{background:var(--amber-bg);color:var(--amber);border-color:var(--amber-line)}
+  sup.cite.fix:hover{background:var(--amber);color:#fff}
+  sup.cite.weak{background:var(--red-bg);color:var(--red);border:1px dashed var(--red)}
+  .sent{display:inline}
+  .sent.mismatch{text-decoration:underline wavy var(--red);text-underline-offset:3px;cursor:help}
+  .caveat{margin-top:10px;padding:9px 11px;border-radius:8px;font-size:12px;line-height:1.65;
+    background:var(--amber-bg);color:var(--ink2);border-left:2px solid var(--amber)}
+  .caveat b{display:block;color:var(--amber);font-size:11px;font-weight:500;margin-bottom:3px}
+
+  .tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;margin-top:4px}
+  table.data{width:100%;border-collapse:collapse;font-size:11.5px;min-width:520px}
+  table.data th{text-align:left;font-weight:500;color:var(--ink2);padding:7px 9px;background:var(--bg);border-bottom:1px solid var(--line);white-space:nowrap;font-size:11px}
+  table.data td{padding:6px 9px;border-bottom:1px solid var(--line2);vertical-align:top;color:var(--ink)}
+  table.data td:first-child{white-space:nowrap;color:var(--ink);max-width:220px;overflow:hidden;text-overflow:ellipsis}
+  table.data td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  table.data tr:last-child td{border-bottom:none}
+  .tbl-cap{font-size:11px;color:var(--ink3);margin-top:7px;display:flex;align-items:center;gap:4px}
+
+  .srcs{margin-top:26px;padding-top:18px;border-top:1px solid var(--line2)}
+  .srcs-h{font-size:12px;color:var(--ink2);margin-bottom:10px}
+  .src-item{display:flex;gap:12px;padding:9px 6px;font-size:12.5px;border-bottom:1px solid var(--line2);cursor:pointer;border-radius:6px}
+  .src-item:hover{background:var(--bg)}
+  .src-item:last-child{border-bottom:none}
+  .src-no{color:var(--blue);font-weight:500;min-width:24px}
+  .snip{color:var(--ink3);font-size:11.5px;margin-top:2px;line-height:1.55;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+
+  .answer{font-size:15px;line-height:1.95}
+
+  #tip{
+    position:absolute;z-index:60;max-width:340px;background:#fff;border:1px solid var(--line);
+    border-radius:10px;padding:10px 12px;font-size:12px;line-height:1.6;color:var(--ink2);
+    box-shadow:0 4px 18px rgba(0,0,0,.09);display:none;
+  }
+  #tip b{color:var(--ink);font-weight:500;display:block;margin-bottom:3px;font-size:12.5px}
+  #tip .t-doc{color:var(--blue)}
+
+  #drawer{position:fixed;top:0;right:0;height:100%;width:540px;max-width:92vw;background:#fff;
+    border-left:1px solid var(--line);z-index:80;transform:translateX(102%);transition:transform .25s ease;
+    display:flex;flex-direction:column}
+  #drawer.open{transform:translateX(0)}
+  .dr-h{display:flex;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid var(--line)}
+  .dr-h .ttl{font-size:14px;font-weight:500}
+  .dr-h .cls{margin-left:auto;cursor:pointer;color:var(--ink3);font-size:20px;line-height:1}
+  .dr-b{overflow:auto;padding:16px 20px 60px}
+  .blk{font-size:13px;line-height:1.85;color:var(--ink2);padding:12px 14px;border-radius:8px;margin-bottom:10px;white-space:pre-wrap;word-break:break-word}
+  .blk.hit{background:var(--hl);color:var(--ink);border-left:3px solid var(--amber);font-size:13.5px}
+  .blk-meta{font-size:11px;color:var(--ink3);margin-bottom:5px}
+  .mask{position:fixed;inset:0;background:rgba(31,29,26,.18);z-index:70;display:none}
+  .mask.on{display:block}
+  .empty{color:var(--ink3);font-size:13px;padding:28px;text-align:center}
+  .err{background:var(--red-bg);color:var(--red);padding:12px 16px;border-radius:10px;font-size:13px}
+  .spin{display:inline-block;width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--ink);border-radius:50%;animation:r .7s linear infinite;vertical-align:-2px}
+  @keyframes r{to{transform:rotate(360deg)}}
+  .kv{display:flex;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--ink2)}
+  .kv span{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:3px 9px}
+  details.trace{margin-top:18px}
+  details.trace summary{cursor:pointer;font-size:12px;color:var(--ink3);padding:8px 0}
+  .fact{font-size:12px;padding:6px 0;border-bottom:1px dashed var(--line2);display:flex;gap:8px;flex-wrap:wrap}
+  .fact:last-child{border-bottom:none}
+  .rel{font-size:11px;padding:1px 7px;border-radius:4px;background:var(--teal-bg);color:var(--teal);white-space:nowrap}
+  .src-meta{color:var(--ink3);margin-left:auto;white-space:nowrap}
+
+  /* 网页来源：和年报来源在视觉上必须能一眼分开——
+     一个是可回页码的 PDF，一个是会变的网页，可信度模型不同。 */
+  sup.cite.web{background:#f4f0ff;color:#5b46a8;border-color:#ddd0f7}
+  sup.cite.web:hover{background:#5b46a8;color:#fff}
+  .dchip{font-size:10.5px;color:var(--ink3);margin-left:3px;white-space:nowrap}
+  a.src-link{color:var(--blue);text-decoration:none;border-bottom:1px dashed var(--blue-line)}
+  a.src-link:hover{border-bottom-style:solid}
+  .webhint{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2);
+    cursor:pointer;user-select:none;margin-top:12px;margin-left:auto}
+  .webhint input{accent-color:var(--blue);margin:0}
+  .web-h{font-size:11px;color:var(--ink3);margin:10px 0 4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>光伏产业知识库</h1>
+      <div class="sub">混合检索 · 产业链知识图谱 · 逐句来源角标</div>
+    </div>
+    <div class="badges" id="badges"></div>
+  </header>
+
+  <div class="ask">
+    <div class="ask-row">
+      <textarea id="q" placeholder="问点什么，或让它写报告。比如：硅料价格下跌会传导到哪些环节？"></textarea>
+      <div class="btns">
+        <button id="go" class="btn-primary">问答</button>
+        <button id="rep" class="btn-ghost">生成报告</button>
+      </div>
+    </div>
+    <div class="chips" id="chips"></div>
+    <label class="webhint" title="时效性问题（本周价格、最新政策）年报里没有，需要联网。打开后网页证据会单独标出来，并强制显示发布日期。">
+      <input type="checkbox" id="web"> 联网补充
+    </label>
+  </div>
+
+  <div id="out"></div>
+</div>
+
+<div id="tip"></div>
+<div class="mask" id="mask"></div>
+<div id="drawer">
+  <div class="dr-h">
+    <span class="ttl" id="dr-title">原文</span>
+    <span class="cls" id="dr-close">×</span>
+  </div>
+  <div class="dr-b" id="dr-body"></div>
+</div>
+
+<script>
+const EXAMPLES = [
+  "硅料价格下跌会传导到哪些环节？",
+  "隆基绿能在产业链里处于什么位置？",
+  "各组件厂商2025年的分产品营收是多少？",
+  "TOPCon 和 HJT 哪条路线布局的公司更多？",
+  "写一份 TOPCon 产业链产能格局报告",
+  "通威股份和隆基绿能对比"
+];
+
+const $ = s => document.querySelector(s);
+const esc = s => (s ?? "").toString().replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+$("#chips").innerHTML = EXAMPLES.map(e => `<span class="chip" data-q="${esc(e)}">${esc(e)}</span>`).join("");
+$("#chips").onclick = e => {
+  if (!e.target.classList.contains("chip")) return;
+  $("#q").value = e.target.dataset.q;
+  submit(false);
+};
+$("#go").onclick = () => submit(false);
+$("#rep").onclick = () => submit(true);
+$("#q").addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(false);
+});
+
+let SRC_INDEX = {};
+
+fetch("/api/stats").then(r => r.json()).then(s => {
+  $("#badges").innerHTML = `
+    <span class="badge">年报 <b>${s.documents}</b></span>
+    <span class="badge">切片 <b>${s.chunks}</b></span>
+    <span class="badge">图谱 <b>${s.graph.nodes}</b> 节点 / <b>${s.graph.edges}</b> 边</span>`;
+}).catch(()=>{});
+
+async function submit(isReport) {
+  const q = $("#q").value.trim();
+  if (!q) return;
+  $("#go").disabled = true; $("#rep").disabled = true;
+  $("#out").innerHTML = `<div class="card"><div class="empty"><span class="spin"></span> ${
+    isReport ? "生成报告中，本地模型逐节写作，约需 1-3 分钟…" : "检索中…"}</div></div>`;
+  try {
+    const res = await fetch(isReport ? "/api/report" : "/api/ask", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({query: q, top_k: isReport ? 10 : 6,
+                            use_web: $("#web").checked ? true : null})
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const d = await res.json();
+    isReport ? renderReport(d) : renderAsk(d);
+  } catch (err) {
+    $("#out").innerHTML = `<div class="err">请求失败：${esc(err.message)}</div>`;
+  } finally {
+    $("#go").disabled = false; $("#rep").disabled = false;
+  }
+}
+
+function highlight(text, validIds) {
+  return esc(text).replace(/\[(\d+)\]/g, (m, n) => {
+    const id = Number(n);
+    const bad = validIds && !validIds.has(id);
+    return `<sup class="cite${bad ? " bad" : ""}" data-id="${id}">${n}</sup>`;
+  }).replace(/\[G\]/g, `<sup class="cite g" data-id="G">G</sup>`);
+}
+
+// 按句渲染：模型自标的引用用实线角标，系统推断的用虚线角标 + ≈ 前缀。
+// 两者可信度不同，绝不能画成一样，否则等于把猜测伪装成证据。
+function renderSentences(sents, valid) {
+  if (!sents || !sents.length) return "";
+  return sents.map(s => {
+    let tail = "";
+    const cites = s.cites || [];
+    // 引用编号被系统改正过：角标换成琥珀色，title 里写明原标是几号。
+    // 数字真实但页码指错，是最容易骗过校验的一种错——所以修正必须留在脸上。
+    const fx = s.cited_fix;
+    const to = fx ? (Array.isArray(fx.to) ? fx.to : [fx.to]) : [];
+    const weak = s.cite_weak ? (s.cite_weak.cited || []) : [];
+    cites.forEach(id => {
+      const bad = valid && !valid.has(id);
+      const fixed = fx && to.includes(id);
+      const isWeak = !fixed && weak.includes(id);
+      const cls = bad ? " bad" : (fixed ? " fix" : (isWeak ? " weak" : ""));
+      const tip = fixed
+        ? ` title="模型原标 [${(fx.from||[]).join("][")}]，但句中的数字只出现在 [${id}]，已按证据改正"`
+        : (isWeak ? ` title="句中的数字在这条证据里找不到，无法确认出处"` : "");
+      tail += `<sup class="cite${cls}" data-id="${id}"${tip}>${id}</sup>`;
+    });
+    if (!cites.length) {
+      if (s.graph) tail += `<sup class="cite g" data-id="G">G</sup>`;
+      else if (s.inferred) tail += `<sup class="cite inf" data-id="${s.inferred}">≈${s.inferred}</sup>`;
+    }
+    if (s.date_hint) tail += `<span class="dchip" title="该句引用了网页来源，日期由系统补上，非模型生成">${esc(s.date_hint)}</span>`;
+    const bad = s.mismatch
+      ? ` class="sent mismatch" title="疑似张冠李戴：${esc(s.mismatch.company)} 的这些数字在该公司年报里找不到 ${esc((s.mismatch.numbers||[]).join("、"))}"`
+      : ` class="sent"`;
+    return `<span${bad}>${esc(s.text)}${tail}</span>`;
+  }).join("");
+}
+
+function renderReport(d) {
+  const rep = d.report;
+  SRC_INDEX = {};
+  (rep.sources || []).forEach(s => SRC_INDEX[s.id] = s);
+  const valid = new Set((rep.sources || []).map(s => s.id));
+
+  let html = `<div class="card">
+    <div class="card-h">
+      <span>${esc(rep.title)}</span>
+      <span class="tag t-blue">${esc(d.route.strategy)}</span>
+      <span class="tag ${rep.grounded ? "t-teal" : "t-amber"}">${rep.grounded ? "引用全部可验证" : "存在未溯源数字"}</span>
+      ${d.web && d.web.hits && d.web.hits.length ? `<span class="tag t-amber">含 ${d.web.hits.length} 条网络来源</span>` : ""}
+      <span style="margin-left:auto;color:var(--ink3);font-weight:400;font-size:12px">
+        ${rep.chars} 字 · ${(rep.sources||[]).length}/${rep.evidence_total} 条证据 · ${d.elapsed_ms} ms</span>
+    </div>
+    <div class="card-b">`;
+
+  (rep.sections || []).forEach(s => {
+    if (s.kind === "table") {
+      html += `<div class="sec">
+        <h2 class="sec">${esc(s.title)}</h2>
+        <div style="font-size:12px;color:var(--ink3);margin-bottom:10px">数据直接取自年报原文表格，未经模型改写</div>
+        ${(s.tables || []).map(t => `
+          <div style="margin-bottom:16px">
+            <div class="tbl-wrap"><table class="data">
+              ${(t.no_header || !t.header || !t.header.length) ? "" :
+                `<thead><tr>${t.header.map(h => `<th>${esc(h || "—")}</th>`).join("")}</tr></thead>`}
+              <tbody>${t.rows.map(r => `<tr>${r.map((c, i) =>
+                `<td class="${i > 0 && /^[\\d,\\.\\-—%]+$/.test((c||"").trim()) ? "num" : ""}">${esc(c || "—")}</td>`).join("")}</tr>`).join("")}</tbody>
+            </table></div>
+            <div class="tbl-cap">${esc(t.caption)}
+              ${t.cite ? `<sup class="cite" data-id="${t.cite}">${t.cite}</sup>` : ""}</div>
+          </div>`).join("")}
+      </div>`;
+      return;
+    }
+    const un = (s.unsupported_numbers || []).length;
+    html += `<div class="sec">
+      <h2 class="sec">${esc(s.title)}</h2>
+      <div class="sec-body">${renderSentences(s.sentences, valid) || highlight(s.text, valid)}</div>
+      <div class="kv" style="margin-top:10px">
+        ${s.cited.length ? `<span>引用 ${s.cited.map(i=>"["+i+"]").join(" ")}</span>` : `<span>本节无模型自标引用</span>`}
+        ${un ? `<span style="color:var(--red);background:var(--red-bg);border-color:#f0c5c5">${un} 处数字未溯源</span>` : ``}
+        ${(s.mismatched && s.mismatched.length) ? `<span style="color:var(--red);background:var(--red-bg);border-color:#f0c5c5">${s.mismatched.length} 处公司数字错配</span>` : ``}
+      </div>
+    </div>`;
+  });
+
+  html += srcList(rep.sources) + `</div></div>`;
+  html += tracePanel(d);
+  $("#out").innerHTML = html;
+  bindCites();
+}
+
+function renderAsk(d) {
+  const a = d.answer;
+  SRC_INDEX = {};
+  (a.sources || []).forEach(s => SRC_INDEX[s.id] = s);
+  const valid = new Set((a.sources || []).map(s => s.id));
+
+  let html = `<div class="card">
+    <div class="card-h">
+      <span>答案</span>
+      <span class="tag ${a.abstained ? "t-amber" : "t-teal"}">${a.abstained ? "资料不足" : "已生成"}</span>
+      <span class="tag t-gray">${esc(d.route.strategy)}</span>
+      ${(a.citation_fixes && a.citation_fixes.length)
+        ? `<span class="tag t-amber" title="模型标错了引用编号，已按证据中的数字改正，被改的角标为琥珀色">已修正 ${a.citation_fixes.length} 处引用编号</span>`
+        : ""}
+      ${a.pruned
+        ? `<span class="tag t-amber" title="模型先给出了答案，又补了一句「资料中未提及」，两句互相矛盾。已由系统移除那句噪音——这是系统行为，不是模型写的。">已移除 ${a.pruned} 处自相矛盾表述</span>`
+        : ""}
+      <span style="margin-left:auto;color:var(--ink3);font-weight:400;font-size:12px">
+        上下文 ${a.context_chars} 字 · ${a.used_chunks} 段 · ${d.elapsed_ms} ms</span>
+    </div>
+    <div class="card-b">
+      <div class="answer">${renderSentences(a.sentences, valid) || highlight(a.answer, valid)}</div>
+      ${(a.citation_fixes || []).map(f => {
+        const tgt = SRC_INDEX[f.to] || {};
+        return `<div class="caveat"><b>引用校验（系统自动，非模型生成）</b>模型原标 [${(f.from || []).join("][")}]，但句中数字只出现在 [${f.to}]${tgt.page ? `（P${tgt.page}）` : ""}，已改标为 [${f.to}]。点角标可核对原文。</div>`;
+      }).join("")}
+      ${a.caveat ? `<div class="caveat"><b>系统提示（非模型生成）</b>${esc(a.caveat.replace(/^口径提示[：:]/, ""))}</div>` : ""}
+      ${srcList(a.sources)}
+    </div></div>`;
+  html += tracePanel(d);
+  $("#out").innerHTML = html;
+  bindCites();
+}
+
+function srcList(sources) {
+  if (!sources || !sources.length) return "";
+  return `<div class="srcs">
+    <div class="srcs-h">证据来源（点击查看原文段落）</div>
+    ${sources.map(s => `<div class="src-item" data-src="${s.id}">
+      <span class="src-no">[${s.id}]</span>
+      <div style="flex:1">
+        ${s.kind === "web"
+          ? `<div><a class="src-link" href="${esc(s.url)}" target="_blank" rel="noopener">网络来源 · ${esc(s.media || "网页")} · ${esc(s.date || "日期不详")} ↗</a></div>`
+          : `<div>《${esc(s.doc_id)}》 P${s.page} · ${esc(s.section || "正文")}
+          ${s.kind === "table" ? `<span class="tag t-gray" style="margin-left:6px">表格</span>` : ""}</div>`}
+        ${s.kind === "graph" ? `<span class="tag t-teal" style="margin-left:6px">图谱事实</span>` : ""}
+        <div class="snip">${esc(s.snippet || "")}</div>
+      </div></div>`).join("")}
+  </div>`;
+}
+
+function tracePanel(d) {
+  const g = d.graph;
+  let inner = `<div class="kv" style="margin-bottom:12px">
+    <span>两路召回 ${d.hybrid.stats.bm25_recall} / ${d.hybrid.stats.vec_recall} 条</span>
+    <span>重叠 ${d.hybrid.stats.overlap}</span>
+    <span>RRF 去重 ${d.hybrid.stats.fused}</span>
+    ${g ? `<span>图谱模式 ${esc(g.mode)}</span><span>命中实体 ${(g.entities||[]).length}</span>` : ""}
+    ${d.web ? `<span>联网 ${esc(d.web.provider || "无")} · ${d.web.hits.length} 条 · ${d.web.elapsed_ms} ms${d.web.cached ? " · 缓存" : ""}</span>` : ""}
+  </div>`;
+  if (d.web && d.web.hits && d.web.hits.length) {
+    inner += `<div class="web-h">联网证据（网页会变，引用必须带发布日期）</div>` +
+      d.web.hits.map(h => `<div class="fact">
+        <a class="src-link" href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a>
+        <span class="src-meta">${esc(h.media)} · ${esc(h.date || "日期不详")}</span></div>`).join("");
+  }
+  if (d.web && d.web.error) inner += `<div class="web-h">联网失败（不影响本地答案）：${esc(d.web.error)}</div>`;
+  if (g && g.facts && g.facts.length) {
+    inner += g.facts.map(f => `<div class="fact">
+      <b style="font-weight:500">${esc(f.s.split(":")[1])}</b>
+      <span class="rel">${esc(f.relation)}</span>
+      <span>${esc(f.o.split(":")[1])}</span>
+      ${f.amount ? `<span style="color:var(--ink2)">${esc(f.amount)}</span>` : ""}
+      ${f.ratio ? `<span style="color:var(--ink2)">${esc(f.ratio)}</span>` : ""}
+      <span class="src-meta">${esc(f.doc_id)}${f.page ? " P" + f.page : ""}</span>
+    </div>`).join("");
+  }
+  return `<details class="trace"><summary>检索链路与图谱事实</summary>${inner}</details>`;
+}
+
+function bindCites() {
+  document.querySelectorAll("sup.cite").forEach(el => {
+    el.addEventListener("mouseenter", e => showTip(e, el.dataset.id));
+    el.addEventListener("mouseleave", hideTip);
+    el.addEventListener("click", e => { e.stopPropagation(); hideTip(); openSource(el.dataset.id); });
+  });
+  document.querySelectorAll(".src-item").forEach(el => {
+    el.addEventListener("click", () => openSource(el.dataset.src));
+  });
+}
+
+function showTip(e, id) {
+  const s = SRC_INDEX[id];
+  const tip = $("#tip");
+  if (!s) {
+    tip.innerHTML = id === "G"
+      ? `<b>图谱结构化事实</b>来自年报表格与产业链骨架，没有单一句原文`
+      : `<b>无效引用</b>模型标注了证据池里不存在的编号`;
+  } else {
+    const head = s.kind === "web"
+      ? `网络来源 · ${esc(s.media || "网页")} · ${esc(s.date || "日期不详")}`
+      : `${esc(s.doc_id)}${s.page ? " · P" + s.page : ""}${s.section ? " · " + esc(s.section) : ""}`;
+    tip.innerHTML = `<b>${head}</b>
+      ${s.inferred ? `<span style="color:var(--ink3);font-size:11px">系统按内容重合度归因，非模型自标</span><br>` : ``}
+      <span class="t-doc">${esc((s.snippet || "").slice(0, 90))}…</span>`;
+  }
+  const r = e.target.getBoundingClientRect();
+  tip.style.display = "block";
+  const w = tip.offsetWidth;
+  tip.style.left = Math.min(r.left + window.scrollX - w / 2 + 8, window.innerWidth - w - 16) + "px";
+  tip.style.top = (r.top + window.scrollY - tip.offsetHeight - 8) + "px";
+}
+function hideTip() { $("#tip").style.display = "none"; }
+
+async function openSource(id) {
+  const s = SRC_INDEX[id];
+  if (!s) return;
+  $("#mask").classList.add("on");
+  $("#drawer").classList.add("open");
+  $("#dr-title").textContent = `[${id}] ${s.doc_id} · P${s.page}`;
+
+  if (s.kind === "graph") {
+    const facts = s.facts || [];
+    $("#dr-title").textContent = `[${id}] 图谱结构化事实 · ${facts.length} 条`;
+    $("#dr-body").innerHTML = facts.map(f => `
+      <div class="blk hit">
+        <div class="blk-meta">${esc(f.doc_id || "产业链骨架")}${f.page ? " · P" + f.page : ""}</div>
+        ${f.rank ? `<span class="tag t-red">第 ${f.rank} 名</span> ` : ""}${esc(f.s.split(":")[1])} —${esc(f.relation)}→ ${esc(f.o.split(":")[1])}
+        ${f.amount ? `<br>数值：${esc(f.amount)}${esc(f.unit || "")}${f.amount_yuan && f.unit && f.unit !== "元" ? `（≈ ${(f.amount_yuan / 1e8).toFixed(2)} 亿元）` : ""}` : ""}
+        ${f.ratio ? `<br>比例/毛利率：${esc(f.ratio)}` : ""}
+      </div>`).join("")
+      + `<div class="blk"><div class="blk-meta">说明</div>图谱事实由年报表格抽取或产业链骨架写入。表格类事实可以沿「来源页码」回查年报，骨架类（上下游关系）是行业常识，不对应单一句原文。</div>`;
+    return;
+  }
+  if (s.kind === "web") {
+    $("#dr-title").textContent = `[${id}] 网络来源 · ${s.media || "网页"} · ${s.date || "日期不详"}`;
+    $("#dr-body").innerHTML = `
+      <div class="blk hit">${esc(s.text || s.snippet || "")}</div>
+      <div class="blk"><div class="blk-meta">原文链接（网页内容会变，以发布日期为准）</div>
+        <a class="src-link" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a></div>`;
+    return;
+  }
+  if (!s.chunk_id) {
+    $("#dr-body").innerHTML = `<div class="blk">${esc(s.text || s.snippet || "")}</div>`;
+    return;
+  }
+  $("#dr-body").innerHTML = `<div class="empty"><span class="spin"></span> 载入原文…</div>`;
+  try {
+    const r = await fetch("/api/source?chunk_id=" + encodeURIComponent(s.chunk_id));
+    const d = await r.json();
+    $("#dr-title").textContent = `[${id}] ${d.doc_id} · P${d.page} · ${d.section || "正文"}`;
+    $("#dr-body").innerHTML = d.blocks.map(b => `
+      <div class="blk ${b.target ? "hit" : ""}">
+        <div class="blk-meta">P${b.page} · ${esc(b.section || "正文")} · ${b.kind === "table" ? "表格" : "正文"}
+          ${b.target ? " · 引用原文" : ""}</div>
+        ${esc(b.text)}
+      </div>`).join("");
+    // 直接滚到被引用的那一段，否则打开抽屉看到的常常是前一块，读者还得自己找
+    const hit = $("#dr-body").querySelector(".blk.hit");
+    if (hit) hit.scrollIntoView({block: "center"});
+  } catch (err) {
+    $("#dr-body").innerHTML = `<div class="err">原文加载失败：${esc(err.message)}</div>`;
+  }
+}
+
+$("#dr-close").onclick = closeDrawer;
+$("#mask").onclick = closeDrawer;
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
+function closeDrawer() {
+  $("#drawer").classList.remove("open");
+  $("#mask").classList.remove("on");
+}
+
+const preset = new URLSearchParams(location.search).get("q");
+if (preset) { $("#q").value = preset; submit(false); }
+</script>
+</body>
+</html>

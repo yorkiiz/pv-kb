@@ -1,0 +1,105 @@
+"""查询归一：把用户口语里的简称补全为文档中的全称。
+
+【为什么需要这一步】
+下游有三处都用「全称 in query」做子串匹配，用户说简称时三处会同时失配：
+
+    router.route()              → companies 为空 → 掉进最泛的 hybrid 分支
+    graph_rag.link()            → 实体列表为空 → 图谱整条路失效
+    hybrid.feature_rerank()     → w_doc 公司命中特征归零
+
+一处归一，三处同时受益。
+
+【光伏版的两处调整】
+1. 后缀表换成 绿能/股份/电源/科技/光能/能源，能自动推导隆基、通威、晶澳、天合、大全。
+2. TCL中环 剥不出短名（「中环」不是后缀），必须走别名表。
+   反过来「阳光」是高频日常词，必须加消歧守卫，否则「阳光充足的地区」会被
+   改写成「阳光电源充足的地区」——这是规则归一最典型的误伤。
+"""
+
+from __future__ import annotations
+
+import re
+
+from src.index.kg_pv import CORE_COMPANIES
+
+CORP_SUFFIX_WORDS = ("绿能", "股份", "电源", "科技", "光能", "能源", "材料",
+                     "集团", "控股", "有限公司")
+CORP_SUFFIX = re.compile(r"(?:" + "|".join(CORP_SUFFIX_WORDS) + r")$")
+
+# 剥后缀推不出来的，手工补
+ALIAS = {
+    "TCL中环": ["中环", "TCL"],
+    "隆基绿能": ["隆基股份"],
+}
+
+# 短名本身是日常用语，看到这些后文说明不是指公司
+AMBIGUOUS = {
+    "阳光": ("充足", "明媚", "直射", "照射", "辐照", "资源", "房", "下", "好的"),
+    "大全": ("套", "书"),
+    "天合": (),
+}
+
+
+def short_name(full: str) -> str:
+    """隆基绿能 → 隆基；通威股份 → 通威。"""
+    return CORP_SUFFIX.sub("", full)
+
+
+def candidates(full: str) -> list[str]:
+    out = [short_name(full)] + ALIAS.get(full, [])
+    seen, res = set(), []
+    for c in out:
+        if c and c != full and c not in seen and len(c) >= 2:
+            seen.add(c)
+            res.append(c)
+    return res
+
+
+def normalize(query: str, companies: list[str] | None = None) -> dict:
+    """把 query 里的公司简称补全为全称。幂等。"""
+    companies = companies if companies is not None else CORE_COMPANIES
+    out = query
+    hit: list[str] = []
+
+    for full in companies:
+        if full in out:
+            hit.append(full)
+            continue
+        for short in candidates(full):
+            pattern = re.compile(
+                re.escape(short) + r"(?!" + "|".join(
+                    re.escape(w) for w in CORP_SUFFIX_WORDS) + r")")
+            guards = AMBIGUOUS.get(short, ())
+            done: list[bool] = []
+
+            def _sub(m: re.Match, _full: str = full, _short: str = short,
+                     _guards: tuple = guards) -> str:
+                tail = m.string[m.end():m.end() + 3]
+                if any(tail.startswith(g) for g in _guards):
+                    return _short
+                done.append(True)
+                return _full
+
+            new = pattern.sub(_sub, out)
+            if done:
+                out = new
+                if full not in hit:
+                    hit.append(full)
+                break
+
+    return {"query": out, "entities": hit, "changed": out != query}
+
+
+def rewrite_llm(query: str, companies: list[str] | None = None) -> dict:
+    """LLM 改写（保留接口，未启用）。规则归一验证有效后再考虑。"""
+    raise NotImplementedError("规则归一验证有效后再实现")
+
+
+if __name__ == "__main__":
+    cases = ["隆基的产能", "通威和隆基对比", "中环的硅片出货量",
+             "阳光充足的地区发电效率", "大全能源的多晶硅成本",
+             "TCL中环2025年营收", "晶澳、天合、隆基三家组件出货排名"]
+    for q in cases:
+        r = normalize(q)
+        mark = "→" if r["changed"] else "="
+        print(f"{q}\n  {mark} {r['query']}   entities={r['entities']}")

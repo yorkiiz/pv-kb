@@ -1,0 +1,19 @@
+services:
+  app:
+    build: .
+    image: pv-kb:latest
+    container_name: pv-kb
+    ports:
+      - "8000:8000"
+    # 密钥走 .env，不打进镜像层（Dockerfile 里没有 COPY .env）
+    env_file:
+      - .env
+    restart: unless-stopped
+    healthcheck:
+      # /api/stats 会真的去数一遍索引，比只看端口通更能说明「能答题」
+      test: ["CMD", "python", "-c",
+             "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/stats',timeout=5)"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 40s

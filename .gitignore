@@ -1,0 +1,44 @@
+# ---------------- 密钥 ----------------
+# .env 里有明文 SiliconFlow key，任何人 clone 都不能拿到
+.env
+.env.*
+!.env.example
+
+# ---------------- 运行产物（可重建） ----------------
+# 460MB / 16000+ 小文件，纯缓存，重建时自动生成
+data/embed_cache/
+# 向量索引，python -m src.index.vector 重建
+data/qdrant/
+# 切片库，python -m src.index.store 重建
+data/pv.db
+# BM25 索引，秒级重建
+data/bm25.pkl
+# 图谱 pickle，python -m src.index.kg_pv 重建
+data/kg.pkl
+# parse / chunk 的中间产物
+data/blocks.jsonl
+data/chunks.jsonl
+# 本地调参时留的旧索引快照
+data/_backup_*/
+# 联网检索缓存
+data/web_cache.json
+
+# 保留（体积小、有证据价值）：
+#   data/eval_set.jsonl    13 题评测集
+#   data/eval_report.json  实测指标
+#   data/kg.json           图谱可读快照
+
+# ---------------- Python ----------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# ---------------- 编辑器 / 系统 ----------------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
