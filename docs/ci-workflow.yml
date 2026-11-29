@@ -1,0 +1,55 @@
+# 注意：这份文件要生效，必须放在 .github/workflows/ci.yml。
+# 当前之所以放在 docs/ 下，是因为 gh 的 token 没有 workflow scope，
+# GitHub 会直接拒绝包含 .github/workflows/ 的推送。
+#
+# 启用方式：
+#   gh auth refresh -h github.com -s workflow
+#   git mv docs/ci-workflow.yml .github/workflows/ci.yml && git commit -m '启用 CI' && git push
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: 装依赖
+        run: pip install -r requirements.txt
+
+      # 密钥泄漏是这类项目最容易出的事故：只要仓库里出现 .env 就直接红
+      - name: 确认没有提交 .env
+        run: |
+          if git ls-files --error-unmatch .env 2>/dev/null; then
+            echo "::error::.env 被提交了，里面有明文 API key，立即 git rm --cached .env"
+            exit 1
+          fi
+          echo ".env 未入库，OK"
+
+      - name: 语法检查
+        run: python -m compileall -q src app.py doctor.py tools
+
+      # 只测纯函数：分词与数字抽取不依赖索引产物，所以 CI 不用先建库。
+      # 建索引那套（parse → chunk → store → bm25 → vector）要调 embedding API，
+      # 放在 CI 里既慢又得注入 key，不适合当门禁。
+      - name: 分词/数字抽取冒烟
+        run: |
+          python - <<'PY'
+          from src.index.text_utils import tokenize, extract_numbers
+          toks = tokenize("天合光能2025年第四季度扣非净利润")
+          assert toks, "分词结果为空"
+          nums = extract_numbers("营业收入 451.43 亿元，同比下降 -12.3%")
+          assert nums, "数字抽取结果为空"
+          print("tokens:", toks[:12])
+          print("numbers:", nums)
+          PY
