@@ -35,6 +35,10 @@
   textarea{flex:1;resize:none;height:56px;padding:14px;border:1px solid var(--line);border-radius:9px;font:inherit;font-size:14px;background:#fff;color:var(--ink)}
   textarea:focus{outline:none;border-color:var(--blue-line);box-shadow:0 0 0 3px var(--blue-bg)}
   .btns{display:flex;flex-direction:column;gap:6px}
+  .dl-report.is-idle{opacity:.55;color:var(--ink3)}
+  .dl-hint{font-size:11px;color:var(--ink3);line-height:1.35;padding:0 2px;text-align:center;white-space:normal}
+  .dl-hint.ready{color:var(--teal)}
+  .dl-hint.busy{color:var(--amber)}
   button{padding:0 18px;border:none;border-radius:9px;font:inherit;font-size:13px;cursor:pointer;transition:opacity .15s;white-space:nowrap;height:25px}
   button:hover{opacity:.85}
   button:disabled{opacity:.4;cursor:default}
@@ -163,8 +167,9 @@
       <div class="btns">
         <button id="go" class="btn-primary">问答</button>
         <button id="rep" class="btn-ghost">生成报告</button>
-        <button id="dl" class="btn-ghost dl-report" disabled
+        <button id="dl" class="btn-ghost dl-report is-idle" aria-disabled="true"
                 title="生成报告后可下载 Markdown 原文（含引用编号与证据来源）">原始报告下载</button>
+        <span id="dlhint" class="dl-hint">点「生成报告」后可下载</span>
       </div>
     </div>
     <div class="chips" id="chips"></div>
@@ -218,6 +223,24 @@ $("#q").addEventListener("keydown", e => {
 let SRC_INDEX = {};
 let LAST_REPORT = null;   // 最近一次 /api/report 的完整响应，供导出原文
 
+// 下载按钮三态：idle(未生成) / busy(生成中) / ready(可下载)。
+// 不用 disabled —— 被禁用的按钮不派发 click，用户点了毫无反应，只会以为坏了。
+// 改成「可点但弱化 + 可见文案 + 点击给明确引导」。
+function setDlState(state, label) {
+  const dl = $("#dl"), hint = $("#dlhint");
+  if (!dl) return;
+  const ready = state === "ready";
+  dl.classList.toggle("is-idle", !ready);
+  dl.setAttribute("aria-disabled", ready ? "false" : "true");
+  if (!hint) return;
+  hint.classList.toggle("ready", ready);
+  hint.classList.toggle("busy", state === "busy");
+  hint.textContent = ready ? (label || "报告已就绪，可下载")
+    : state === "busy" ? "报告生成中…" : "点「生成报告」后可下载";
+  if (!ready) LAST_REPORT = null;
+}
+setDlState("idle");
+
 fetch("/api/stats").then(r => r.json()).then(s => {
   $("#badges").innerHTML = `
     <span class="badge">年报 <b>${s.documents}</b></span>
@@ -229,6 +252,7 @@ async function submit(isReport) {
   const q = $("#q").value.trim();
   if (!q) return;
   $("#go").disabled = true; $("#rep").disabled = true;
+  if (isReport) setDlState("busy");
   $("#out").innerHTML = `<div class="card"><div class="empty"><span class="spin"></span> ${
     isReport ? "生成报告中，本地模型逐节写作，约需 1-3 分钟…" : "检索中…"}</div></div>`;
   try {
@@ -241,6 +265,7 @@ async function submit(isReport) {
     const d = await res.json();
     isReport ? renderReport(d) : renderAsk(d);
   } catch (err) {
+    if (isReport) setDlState("idle");
     $("#out").innerHTML = `<div class="err">请求失败：${esc(err.message)}</div>`;
   } finally {
     $("#go").disabled = false; $("#rep").disabled = false;
@@ -383,7 +408,10 @@ function reportToMarkdown(d) {
 function downloadRawReport() {
   const d = LAST_REPORT;
   if (!d || !d.report || !(d.report.sections || []).length) {
-    alert("请先点「生成报告」，报告生成后才能下载原文。");
+    const hint = $("#dlhint");
+    alert(hint && hint.classList.contains("busy")
+      ? "报告还在生成中（逐节写作约需 1-3 分钟），生成完成后按钮会变亮。"
+      : "还没有可下载的报告：请点上方「生成报告」（不是「问答」），等报告生成完成后再下载。问答结果没有分节结构，不提供原文导出。");
     return;
   }
   const blob = new Blob([reportToMarkdown(d)], {type: "text/markdown;charset=utf-8"});
@@ -405,7 +433,7 @@ function downloadRawReport() {
 function renderReport(d) {
   const rep = d.report;
   LAST_REPORT = d;
-  const dl = $("#dl"); if (dl) dl.disabled = false;
+  setDlState("ready", "已就绪 · " + (rep.title || "本次报告"));
   SRC_INDEX = {};
   (rep.sources || []).forEach(s => SRC_INDEX[s.id] = s);
   const valid = new Set((rep.sources || []).map(s => s.id));
@@ -463,6 +491,8 @@ function renderReport(d) {
 }
 
 function renderAsk(d) {
+  // 切回问答视图时清掉上一份报告，避免按钮亮着却下载到旧报告
+  setDlState("idle");
   const a = d.answer;
   SRC_INDEX = {};
   (a.sources || []).forEach(s => SRC_INDEX[s.id] = s);

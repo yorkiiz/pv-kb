@@ -25,7 +25,7 @@ spec:
     spec:
       containers:
         - name: app
-          image: pv-kb:0.1.4
+          image: pv-kb:0.1.5
           # 节点没有公网/没配镜像仓库时必须 IfNotPresent，否则会一直回源拉取
           imagePullPolicy: IfNotPresent
           ports:
