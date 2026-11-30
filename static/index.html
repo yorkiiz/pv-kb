@@ -47,6 +47,8 @@
   .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:16px;overflow:hidden}
   .card-h{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line2);font-size:13px;font-weight:500;flex-wrap:wrap}
   .card-b{padding:20px 22px}
+  .card-f{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 22px;border-top:1px solid var(--line2);background:var(--bg)}
+  .card-f span{font-size:12px;color:var(--ink3)}
   .tag{font-size:11px;padding:2px 8px;border-radius:999px;font-weight:400}
   .t-blue{background:var(--blue-bg);color:var(--blue)}
   .t-teal{background:var(--teal-bg);color:var(--teal)}
@@ -161,6 +163,8 @@
       <div class="btns">
         <button id="go" class="btn-primary">问答</button>
         <button id="rep" class="btn-ghost">生成报告</button>
+        <button id="dl" class="btn-ghost dl-report" disabled
+                title="生成报告后可下载 Markdown 原文（含引用编号与证据来源）">原始报告下载</button>
       </div>
     </div>
     <div class="chips" id="chips"></div>
@@ -203,11 +207,16 @@ $("#chips").onclick = e => {
 };
 $("#go").onclick = () => submit(false);
 $("#rep").onclick = () => submit(true);
+// 报告卡片里的下载按钮是动态插入的，用事件委托统一处理
+document.addEventListener("click", e => {
+  if (e.target.closest(".dl-report")) downloadRawReport();
+});
 $("#q").addEventListener("keydown", e => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(false);
 });
 
 let SRC_INDEX = {};
+let LAST_REPORT = null;   // 最近一次 /api/report 的完整响应，供导出原文
 
 fetch("/api/stats").then(r => r.json()).then(s => {
   $("#badges").innerHTML = `
@@ -280,8 +289,123 @@ function renderSentences(sents, valid) {
   }).join("");
 }
 
+// ---- 原始报告导出 --------------------------------------------------------
+// 「原始报告」= 不带页面样式的报告原文：正文（含 [n] 角标）、年报表格、
+// 证据来源清单、检索链路摘要。纯前端由 /api/report 的响应还原，不二次请求后端。
+function mdCell(v) {
+  return String(v == null || v === "" ? "—" : v)
+    .replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
+}
+
+function sectionToMd(s) {
+  let out = `## ${s.title}\n\n`;
+  if (s.kind === "table") {
+    (s.tables || []).forEach(t => {
+      const rows = t.rows || [];
+      const header = (!t.no_header && t.header && t.header.length) ? t.header : null;
+      if (header) {
+        out += "| " + header.map(mdCell).join(" | ") + " |\n";
+        out += "| " + header.map(() => "---").join(" | ") + " |\n";
+      } else if (rows.length) {
+        // 年报原表常没识别出表头（no_header）。页面可以只渲染 tbody，
+        // 但 Markdown 没有表头行就不是表格、会被当纯文本；补一行占位表头，
+        // 保证渲染合法且不丢任何一行原始数据。
+        const n = Math.max.apply(null, rows.map(r => (r || []).length).concat([1]));
+        const cols = Array.from({length: n}, (_, i) => "列" + (i + 1));
+        out += "| " + cols.join(" | ") + " |\n";
+        out += "| " + cols.map(() => "---").join(" | ") + " |\n";
+      }
+      rows.forEach(r => { out += "| " + (r || []).map(mdCell).join(" | ") + " |\n"; });
+      out += `\n${t.caption || ""}${t.cite ? " [" + t.cite + "]" : ""}\n\n`;
+    });
+    return out + "> 数据直接取自年报原文表格，未经模型改写。\n\n";
+  }
+  const sents = s.sentences || [];
+  if (sents.length) {
+    out += sents.map(x => {
+      const cites = (x.cites || []).map(i => `[${i}]`).join("");
+      const weak = cites ? "" : (x.inferred ? `≈[${x.inferred}]` : (x.graph ? "[G]" : ""));
+      const date = x.date_hint ? `（发布日期：${x.date_hint}）` : "";
+      const warn = x.mismatch ? " ⚠ 疑似公司数字错配" : "";
+      return `${x.text}${cites || weak}${date}${warn}`;
+    }).join("") + "\n";
+  } else {
+    out += (s.text || "（本节无正文）") + "\n";
+  }
+  const bad = (s.unsupported_numbers || []).length;
+  const mis = (s.mismatched || []).length;
+  if (bad || mis) {
+    out += `\n> 校验：${bad ? bad + " 处数字未溯源" : ""}${bad && mis ? "、" : ""}${mis ? mis + " 处公司数字错配" : ""}\n`;
+  }
+  return out + "\n";
+}
+
+function reportToMarkdown(d) {
+  const rep = d.report || {};
+  const n = new Date();
+  const p2 = x => String(x).padStart(2, "0");
+  const ts = `${n.getFullYear()}-${p2(n.getMonth()+1)}-${p2(n.getDate())} ${p2(n.getHours())}:${p2(n.getMinutes())}`;
+  const L = [];
+  L.push(`# ${rep.title || d.query || "光伏产业报告"}`, "");
+  L.push("> 光伏产业知识库 · 可溯源 RAG 报告原文");
+  L.push(`> 生成时间：${ts} ｜ 检索策略：${(d.route && d.route.strategy) || "-"} ｜ 耗时：${d.elapsed_ms == null ? "-" : d.elapsed_ms} ms`);
+  L.push(`> 证据：${(rep.sources || []).length}/${rep.evidence_total == null ? "-" : rep.evidence_total} 条 ｜ 正文 ${rep.chars == null ? "-" : rep.chars} 字 ｜ 引用校验：${rep.grounded ? "全部可验证" : "存在未溯源数字"}`);
+  const hits = d.web && d.web.hits ? d.web.hits.length : 0;
+  if (hits) L.push(`> 联网补充：${hits} 条网页来源（市场口径，引用须带发布日期）`);
+  L.push("");
+  (rep.sections || []).forEach(s => L.push(sectionToMd(s)));
+
+  const srcs = rep.sources || [];
+  if (srcs.length) {
+    L.push("## 证据来源", "");
+    srcs.forEach(s => {
+      const head = s.kind === "web"
+        ? `网络来源 · ${s.media || "网页"} · ${s.date || "日期不详"}${s.url ? " · " + s.url : ""}`
+        : `《${s.doc_id}》 P${s.page} · ${s.section || "正文"}${s.kind === "table" ? " · 表格" : ""}${s.kind === "graph" ? " · 图谱事实" : ""}`;
+      L.push(`- **[${s.id}]** ${head}`);
+      if (s.snippet) L.push(`  > ${String(s.snippet).replace(/\r?\n/g, " ")}`);
+    });
+    L.push("");
+  }
+  const st = d.hybrid && d.hybrid.stats;
+  if (st) {
+    L.push("## 检索链路", "");
+    L.push(`- BM25 召回 ${st.bm25_recall == null ? "-" : st.bm25_recall} 条，稠密向量召回 ${st.vec_recall == null ? "-" : st.vec_recall} 条，重叠 ${st.overlap == null ? "-" : st.overlap} 条，RRF 融合去重后 ${st.fused == null ? "-" : st.fused} 条`);
+    if (d.graph) L.push(`- 知识图谱：模式 ${d.graph.mode}，命中实体 ${(d.graph.entities || []).length} 个`);
+    if (d.web && d.web.hits) L.push(`- 联网检索：${d.web.hits.length} 条，${d.web.elapsed_ms == null ? "-" : d.web.elapsed_ms} ms${d.web.cached ? "（缓存）" : ""}`);
+    L.push("");
+  }
+  L.push("---", "");
+  L.push("角标 `[n]` 对应上方证据来源编号；`≈[n]` 为系统按词覆盖率推断的引用，`[G]` 为图谱事实。正文数字与引用均经过证据池校验。");
+  return L.join("\n");
+}
+
+function downloadRawReport() {
+  const d = LAST_REPORT;
+  if (!d || !d.report || !(d.report.sections || []).length) {
+    alert("请先点「生成报告」，报告生成后才能下载原文。");
+    return;
+  }
+  const blob = new Blob([reportToMarkdown(d)], {type: "text/markdown;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const base = (d.report.title || d.query || "report")
+    .replace(/[\\/:*?"<>|\r\n]/g, "_").slice(0, 60);
+  const n = new Date(), p2 = x => String(x).padStart(2, "0");
+  const stamp = `${n.getFullYear()}${p2(n.getMonth()+1)}${p2(n.getDate())}-${p2(n.getHours())}${p2(n.getMinutes())}`;
+  a.href = url;
+  a.download = `${base}_${stamp}.md`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+// ---- /原始报告导出 -------------------------------------------------------
+
 function renderReport(d) {
   const rep = d.report;
+  LAST_REPORT = d;
+  const dl = $("#dl"); if (dl) dl.disabled = false;
   SRC_INDEX = {};
   (rep.sources || []).forEach(s => SRC_INDEX[s.id] = s);
   const valid = new Set((rep.sources || []).map(s => s.id));
@@ -328,7 +452,11 @@ function renderReport(d) {
     </div>`;
   });
 
-  html += srcList(rep.sources) + `</div></div>`;
+  html += srcList(rep.sources);
+  html += `<div class="card-f">
+    <button class="btn-ghost dl-report">原始报告下载（Markdown）</button>
+    <span>导出本次报告原文：正文角标、年报表格、证据来源清单与检索链路</span>
+  </div></div>`;
   html += tracePanel(d);
   $("#out").innerHTML = html;
   bindCites();

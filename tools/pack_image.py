@@ -15,7 +15,7 @@
     # 1. 准备 stage 目录，里面是 app/（代码 + 索引产物 + 依赖）
     # 2. 在目标机上执行
     python3 tools/pack_image.py --base docker.1panel.live/library/python:3.11-slim \
-        --stage /root/stage --ref docker.io/library/pv-kb:0.1.2 --out /root/pv-kb-0.1.2.tar
+        --stage /root/stage --ref docker.io/library/pv-kb:0.1.4 --out /root/pv-kb-0.1.4.tar
 
 依赖装法（没有 pip 环境时）：用一个容器把依赖装到宿主机目录，不要污染系统 Python：
 
@@ -30,8 +30,9 @@
    两者不能混用，否则镜像能 import、run 时报 "unexpected diff id"。
 2. config 的 rootfs.diff_ids 与 history 必须同步追加，否则层数对不上。
 """
-from __future__ import annotations
-
+# 不用 `from __future__ import annotations`：部署机（Alibaba Cloud Linux 3）
+# 自带 python3 是 3.6.8，而 `tuple[str, int]` 这类泛型注解要到 3.9 才能求值。
+# 下面注解一律只用内置类型，保证 3.6 ~ 3.13 都能直接跑。
 import argparse
 import gzip
 import hashlib
@@ -53,7 +54,7 @@ def load(root: str, digest: str) -> dict:
         return json.load(f)
 
 
-def save_blob(root: str, data: bytes) -> tuple[str, int]:
+def save_blob(root: str, data: bytes) -> tuple:
     d = "sha256:" + hashlib.sha256(data).hexdigest()
     with open(blob_path(root, d), "wb") as f:
         f.write(data)
@@ -72,7 +73,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", required=True, help="containerd 里已存在的基础镜像引用")
     ap.add_argument("--stage", required=True, help="包含 app/ 的暂存目录")
-    ap.add_argument("--ref", required=True, help="目标镜像引用，如 docker.io/library/pv-kb:0.1.2")
+    ap.add_argument("--ref", required=True, help="目标镜像引用，如 docker.io/library/pv-kb:0.1.4")
     ap.add_argument("--out", required=True, help="输出的 OCI tar 路径")
     ap.add_argument("--work", default="/tmp/pv-oci", help="组装工作目录")
     args = ap.parse_args()
