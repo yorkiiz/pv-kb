@@ -1,11 +1,13 @@
-"""FastAPI 服务：问答 / 报告 / 原文回溯 / 图谱统计。
+"""FastAPI 服务：问答 / 报告 / 原文回溯 / 图谱统计 / 原始年报下载。
 
 接口：
-    POST /api/ask      单轮问答（含句级引用）
-    POST /api/report   多节报告（全局证据池 + 角标）
-    GET  /api/source   按 chunk_id 取原文上下文，供角标点击回溯
-    GET  /api/graph    导出子图给前端画力导向图
-    GET  /api/stats    索引与图谱统计
+    POST /api/ask       单轮问答（含句级引用）
+    POST /api/report    多节报告（全局证据池 + 角标）
+    GET  /api/source    按 chunk_id 取原文上下文，供角标点击回溯
+    GET  /api/graph     导出子图给前端画力导向图
+    GET  /api/stats     索引与图谱统计
+    GET  /api/documents 列出可下载的原始年报 PDF
+    GET  /api/document  按 doc_id 下载单份年报原件
 
 启动：python -m uvicorn app:app --host 127.0.0.1 --port 8000
 """
@@ -13,9 +15,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Response
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -27,6 +30,7 @@ from src.retrieve import web
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
+DOCS = ROOT / "文档"   # 原始年报 PDF，与索引里的 doc_id 一一对应
 
 app = FastAPI(title="光伏产业知识库（混合检索 + 知识图谱 + 溯源角标）")
 if STATIC.exists():
@@ -110,6 +114,35 @@ def api_source(chunk_id: str) -> dict:
             "target": c["chunk_id"] == chunk_id} for c in nb["rows"]]
     return {"doc_id": nb["doc_id"], "page": target["page"],
             "section": target.get("section"), "blocks": ctx}
+
+
+def _doc_map() -> dict[str, Path]:
+    """doc_id → 原始 PDF 路径。
+
+    只认索引里真实存在的 doc_id，且路径由代码拼出来而不是取自请求参数，
+    因此不存在 ../ 路径穿越；新增文档只要放进 文档/ 并重建索引即可自动出现。
+    """
+    return {d: p for d in store.doc_ids()
+            if (p := DOCS / (d + ".pdf")).is_file()}
+
+
+@app.get("/api/documents")
+def api_documents() -> dict:
+    """列出可下载的原始年报。size 用于前端提示体积，url 已做百分号编码。"""
+    items = [{"doc_id": d, "filename": p.name, "size": p.stat().st_size,
+              "url": "/api/document?doc_id=" + quote(d, safe="")}
+             for d, p in _doc_map().items()]
+    return {"count": len(items), "documents": items}
+
+
+@app.get("/api/document")
+def api_document(doc_id: str = "") -> Response:
+    """下载单份年报原件。找不到就 404，不回退到目录列表。"""
+    p = _doc_map().get(doc_id)
+    if p is None:
+        return JSONResponse({"error": "文档不存在", "doc_id": doc_id},
+                            status_code=404)
+    return FileResponse(str(p), media_type="application/pdf", filename=p.name)
 
 
 @app.get("/api/graph")

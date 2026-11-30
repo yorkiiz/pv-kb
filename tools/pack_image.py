@@ -15,7 +15,7 @@
     # 1. 准备 stage 目录，里面是 app/（代码 + 索引产物 + 依赖）
     # 2. 在目标机上执行
     python3 tools/pack_image.py --base docker.1panel.live/library/python:3.11-slim \
-        --stage /root/stage --ref docker.io/library/pv-kb:0.1.5 --out /root/pv-kb-0.1.5.tar
+        --stage /root/stage --ref docker.io/library/pv-kb:0.1.6 --out /root/pv-kb-0.1.6.tar
 
 依赖装法（没有 pip 环境时）：用一个容器把依赖装到宿主机目录，不要污染系统 Python：
 
@@ -73,7 +73,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", required=True, help="containerd 里已存在的基础镜像引用")
     ap.add_argument("--stage", required=True, help="包含 app/ 的暂存目录")
-    ap.add_argument("--ref", required=True, help="目标镜像引用，如 docker.io/library/pv-kb:0.1.5")
+    ap.add_argument("--ref", required=True, help="目标镜像引用，如 docker.io/library/pv-kb:0.1.6")
     ap.add_argument("--out", required=True, help="输出的 OCI tar 路径")
     ap.add_argument("--work", default="/tmp/pv-oci", help="组装工作目录")
     args = ap.parse_args()

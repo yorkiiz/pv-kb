@@ -35,10 +35,6 @@
   textarea{flex:1;resize:none;height:56px;padding:14px;border:1px solid var(--line);border-radius:9px;font:inherit;font-size:14px;background:#fff;color:var(--ink)}
   textarea:focus{outline:none;border-color:var(--blue-line);box-shadow:0 0 0 3px var(--blue-bg)}
   .btns{display:flex;flex-direction:column;gap:6px}
-  .dl-report.is-idle{opacity:.55;color:var(--ink3)}
-  .dl-hint{font-size:11px;color:var(--ink3);line-height:1.35;padding:0 2px;text-align:center;white-space:normal}
-  .dl-hint.ready{color:var(--teal)}
-  .dl-hint.busy{color:var(--amber)}
   button{padding:0 18px;border:none;border-radius:9px;font:inherit;font-size:13px;cursor:pointer;transition:opacity .15s;white-space:nowrap;height:25px}
   button:hover{opacity:.85}
   button:disabled{opacity:.4;cursor:default}
@@ -167,9 +163,8 @@
       <div class="btns">
         <button id="go" class="btn-primary">问答</button>
         <button id="rep" class="btn-ghost">生成报告</button>
-        <button id="dl" class="btn-ghost dl-report is-idle" aria-disabled="true"
-                title="生成报告后可下载 Markdown 原文（含引用编号与证据来源）">原始报告下载</button>
-        <span id="dlhint" class="dl-hint">点「生成报告」后可下载</span>
+        <button id="dl" class="btn-ghost dl-original"
+                title="下载 7 份原始年报 PDF（本知识库的索引语料原件）">原始报告下载</button>
       </div>
     </div>
     <div class="chips" id="chips"></div>
@@ -212,34 +207,15 @@ $("#chips").onclick = e => {
 };
 $("#go").onclick = () => submit(false);
 $("#rep").onclick = () => submit(true);
-// 报告卡片里的下载按钮是动态插入的，用事件委托统一处理
+// 顶部按钮与报告卡片里的按钮都走事件委托（后者是动态插入的），避免重复绑定
 document.addEventListener("click", e => {
-  if (e.target.closest(".dl-report")) downloadRawReport();
+  if (e.target.closest(".dl-original")) openOriginalDocs();
 });
 $("#q").addEventListener("keydown", e => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(false);
 });
 
 let SRC_INDEX = {};
-let LAST_REPORT = null;   // 最近一次 /api/report 的完整响应，供导出原文
-
-// 下载按钮三态：idle(未生成) / busy(生成中) / ready(可下载)。
-// 不用 disabled —— 被禁用的按钮不派发 click，用户点了毫无反应，只会以为坏了。
-// 改成「可点但弱化 + 可见文案 + 点击给明确引导」。
-function setDlState(state, label) {
-  const dl = $("#dl"), hint = $("#dlhint");
-  if (!dl) return;
-  const ready = state === "ready";
-  dl.classList.toggle("is-idle", !ready);
-  dl.setAttribute("aria-disabled", ready ? "false" : "true");
-  if (!hint) return;
-  hint.classList.toggle("ready", ready);
-  hint.classList.toggle("busy", state === "busy");
-  hint.textContent = ready ? (label || "报告已就绪，可下载")
-    : state === "busy" ? "报告生成中…" : "点「生成报告」后可下载";
-  if (!ready) LAST_REPORT = null;
-}
-setDlState("idle");
 
 fetch("/api/stats").then(r => r.json()).then(s => {
   $("#badges").innerHTML = `
@@ -252,7 +228,6 @@ async function submit(isReport) {
   const q = $("#q").value.trim();
   if (!q) return;
   $("#go").disabled = true; $("#rep").disabled = true;
-  if (isReport) setDlState("busy");
   $("#out").innerHTML = `<div class="card"><div class="empty"><span class="spin"></span> ${
     isReport ? "生成报告中，本地模型逐节写作，约需 1-3 分钟…" : "检索中…"}</div></div>`;
   try {
@@ -265,7 +240,6 @@ async function submit(isReport) {
     const d = await res.json();
     isReport ? renderReport(d) : renderAsk(d);
   } catch (err) {
-    if (isReport) setDlState("idle");
     $("#out").innerHTML = `<div class="err">请求失败：${esc(err.message)}</div>`;
   } finally {
     $("#go").disabled = false; $("#rep").disabled = false;
@@ -314,126 +288,49 @@ function renderSentences(sents, valid) {
   }).join("");
 }
 
-// ---- 原始报告导出 --------------------------------------------------------
-// 「原始报告」= 不带页面样式的报告原文：正文（含 [n] 角标）、年报表格、
-// 证据来源清单、检索链路摘要。纯前端由 /api/report 的响应还原，不二次请求后端。
-function mdCell(v) {
-  return String(v == null || v === "" ? "—" : v)
-    .replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
-}
+// ---- 原始年报下载 --------------------------------------------------------
+// 「原始报告」= 文档/ 下的 7 份年报 PDF 原件，不是生成的 Markdown。
+// 角标能回溯到切片原文；这里让用户拿到整份年报自行核对物理页码与表格，
+// 是可溯源闭环的最后一环。文件由镜像原样提供（/api/document），前端不加工。
+let CITED_DOCS = new Set();   // 最近一次结果引用到的 doc_id，列表里标「本次引用」
 
-function sectionToMd(s) {
-  let out = `## ${s.title}\n\n`;
-  if (s.kind === "table") {
-    (s.tables || []).forEach(t => {
-      const rows = t.rows || [];
-      const header = (!t.no_header && t.header && t.header.length) ? t.header : null;
-      if (header) {
-        out += "| " + header.map(mdCell).join(" | ") + " |\n";
-        out += "| " + header.map(() => "---").join(" | ") + " |\n";
-      } else if (rows.length) {
-        // 年报原表常没识别出表头（no_header）。页面可以只渲染 tbody，
-        // 但 Markdown 没有表头行就不是表格、会被当纯文本；补一行占位表头，
-        // 保证渲染合法且不丢任何一行原始数据。
-        const n = Math.max.apply(null, rows.map(r => (r || []).length).concat([1]));
-        const cols = Array.from({length: n}, (_, i) => "列" + (i + 1));
-        out += "| " + cols.join(" | ") + " |\n";
-        out += "| " + cols.map(() => "---").join(" | ") + " |\n";
-      }
-      rows.forEach(r => { out += "| " + (r || []).map(mdCell).join(" | ") + " |\n"; });
-      out += `\n${t.caption || ""}${t.cite ? " [" + t.cite + "]" : ""}\n\n`;
-    });
-    return out + "> 数据直接取自年报原文表格，未经模型改写。\n\n";
+async function openOriginalDocs() {
+  $("#mask").classList.add("on");
+  $("#drawer").classList.add("open");
+  $("#dr-title").textContent = "原始年报";
+  $("#dr-body").innerHTML = `<div class="empty"><span class="spin"></span> 读取文档目录…</div>`;
+  try {
+    const r = await fetch("/api/documents");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    if (!d.documents || !d.documents.length) {
+      $("#dr-body").innerHTML = `<div class="blk">镜像里没有找到原始年报 PDF；点答案中的角标仍可查看切片原文。</div>`;
+      return;
+    }
+    $("#dr-title").textContent = `原始年报（${d.count} 份）`;
+    const mb = n => (n / 1024 / 1024).toFixed(1) + " MB";
+    // 本次结果引用过的排前面，并在条目上标出来
+    const items = d.documents.slice().sort((a, b) =>
+      (CITED_DOCS.has(b.doc_id) ? 1 : 0) - (CITED_DOCS.has(a.doc_id) ? 1 : 0));
+    $("#dr-body").innerHTML = `
+      <div class="blk"><div class="blk-meta">说明</div>
+        这 ${d.count} 份就是本知识库的全部索引语料原件，PDF 由镜像原样提供，未做切分或改写。
+        点角标可查看切片原文；这里下载整份年报，用于核对物理页码与表格数字。</div>
+      ${items.map(x => `
+        <div class="blk${CITED_DOCS.has(x.doc_id) ? " hit" : ""}">
+          <div class="blk-meta">${mb(x.size)}${CITED_DOCS.has(x.doc_id) ? " · 本次结果引用" : ""}</div>
+          《${esc(x.doc_id.replace(/：年度报告$/, ""))}》年度报告<br>
+          <a class="src-link" href="${esc(x.url)}" download="${esc(x.filename)}">下载 PDF 原件 ↗</a>
+        </div>`).join("")}`;
+  } catch (err) {
+    $("#dr-body").innerHTML = `<div class="err">文档列表加载失败：${esc(err.message)}</div>`;
   }
-  const sents = s.sentences || [];
-  if (sents.length) {
-    out += sents.map(x => {
-      const cites = (x.cites || []).map(i => `[${i}]`).join("");
-      const weak = cites ? "" : (x.inferred ? `≈[${x.inferred}]` : (x.graph ? "[G]" : ""));
-      const date = x.date_hint ? `（发布日期：${x.date_hint}）` : "";
-      const warn = x.mismatch ? " ⚠ 疑似公司数字错配" : "";
-      return `${x.text}${cites || weak}${date}${warn}`;
-    }).join("") + "\n";
-  } else {
-    out += (s.text || "（本节无正文）") + "\n";
-  }
-  const bad = (s.unsupported_numbers || []).length;
-  const mis = (s.mismatched || []).length;
-  if (bad || mis) {
-    out += `\n> 校验：${bad ? bad + " 处数字未溯源" : ""}${bad && mis ? "、" : ""}${mis ? mis + " 处公司数字错配" : ""}\n`;
-  }
-  return out + "\n";
 }
-
-function reportToMarkdown(d) {
-  const rep = d.report || {};
-  const n = new Date();
-  const p2 = x => String(x).padStart(2, "0");
-  const ts = `${n.getFullYear()}-${p2(n.getMonth()+1)}-${p2(n.getDate())} ${p2(n.getHours())}:${p2(n.getMinutes())}`;
-  const L = [];
-  L.push(`# ${rep.title || d.query || "光伏产业报告"}`, "");
-  L.push("> 光伏产业知识库 · 可溯源 RAG 报告原文");
-  L.push(`> 生成时间：${ts} ｜ 检索策略：${(d.route && d.route.strategy) || "-"} ｜ 耗时：${d.elapsed_ms == null ? "-" : d.elapsed_ms} ms`);
-  L.push(`> 证据：${(rep.sources || []).length}/${rep.evidence_total == null ? "-" : rep.evidence_total} 条 ｜ 正文 ${rep.chars == null ? "-" : rep.chars} 字 ｜ 引用校验：${rep.grounded ? "全部可验证" : "存在未溯源数字"}`);
-  const hits = d.web && d.web.hits ? d.web.hits.length : 0;
-  if (hits) L.push(`> 联网补充：${hits} 条网页来源（市场口径，引用须带发布日期）`);
-  L.push("");
-  (rep.sections || []).forEach(s => L.push(sectionToMd(s)));
-
-  const srcs = rep.sources || [];
-  if (srcs.length) {
-    L.push("## 证据来源", "");
-    srcs.forEach(s => {
-      const head = s.kind === "web"
-        ? `网络来源 · ${s.media || "网页"} · ${s.date || "日期不详"}${s.url ? " · " + s.url : ""}`
-        : `《${s.doc_id}》 P${s.page} · ${s.section || "正文"}${s.kind === "table" ? " · 表格" : ""}${s.kind === "graph" ? " · 图谱事实" : ""}`;
-      L.push(`- **[${s.id}]** ${head}`);
-      if (s.snippet) L.push(`  > ${String(s.snippet).replace(/\r?\n/g, " ")}`);
-    });
-    L.push("");
-  }
-  const st = d.hybrid && d.hybrid.stats;
-  if (st) {
-    L.push("## 检索链路", "");
-    L.push(`- BM25 召回 ${st.bm25_recall == null ? "-" : st.bm25_recall} 条，稠密向量召回 ${st.vec_recall == null ? "-" : st.vec_recall} 条，重叠 ${st.overlap == null ? "-" : st.overlap} 条，RRF 融合去重后 ${st.fused == null ? "-" : st.fused} 条`);
-    if (d.graph) L.push(`- 知识图谱：模式 ${d.graph.mode}，命中实体 ${(d.graph.entities || []).length} 个`);
-    if (d.web && d.web.hits) L.push(`- 联网检索：${d.web.hits.length} 条，${d.web.elapsed_ms == null ? "-" : d.web.elapsed_ms} ms${d.web.cached ? "（缓存）" : ""}`);
-    L.push("");
-  }
-  L.push("---", "");
-  L.push("角标 `[n]` 对应上方证据来源编号；`≈[n]` 为系统按词覆盖率推断的引用，`[G]` 为图谱事实。正文数字与引用均经过证据池校验。");
-  return L.join("\n");
-}
-
-function downloadRawReport() {
-  const d = LAST_REPORT;
-  if (!d || !d.report || !(d.report.sections || []).length) {
-    const hint = $("#dlhint");
-    alert(hint && hint.classList.contains("busy")
-      ? "报告还在生成中（逐节写作约需 1-3 分钟），生成完成后按钮会变亮。"
-      : "还没有可下载的报告：请点上方「生成报告」（不是「问答」），等报告生成完成后再下载。问答结果没有分节结构，不提供原文导出。");
-    return;
-  }
-  const blob = new Blob([reportToMarkdown(d)], {type: "text/markdown;charset=utf-8"});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  const base = (d.report.title || d.query || "report")
-    .replace(/[\\/:*?"<>|\r\n]/g, "_").slice(0, 60);
-  const n = new Date(), p2 = x => String(x).padStart(2, "0");
-  const stamp = `${n.getFullYear()}${p2(n.getMonth()+1)}${p2(n.getDate())}-${p2(n.getHours())}${p2(n.getMinutes())}`;
-  a.href = url;
-  a.download = `${base}_${stamp}.md`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-// ---- /原始报告导出 -------------------------------------------------------
+// ---- /原始年报下载 ------------------------------------------------------
 
 function renderReport(d) {
   const rep = d.report;
-  LAST_REPORT = d;
-  setDlState("ready", "已就绪 · " + (rep.title || "本次报告"));
+  CITED_DOCS = new Set((rep.sources || []).map(s => s.doc_id).filter(Boolean));
   SRC_INDEX = {};
   (rep.sources || []).forEach(s => SRC_INDEX[s.id] = s);
   const valid = new Set((rep.sources || []).map(s => s.id));
@@ -482,8 +379,8 @@ function renderReport(d) {
 
   html += srcList(rep.sources);
   html += `<div class="card-f">
-    <button class="btn-ghost dl-report">原始报告下载（Markdown）</button>
-    <span>导出本次报告原文：正文角标、年报表格、证据来源清单与检索链路</span>
+    <button class="btn-ghost dl-original">下载本报告引用的原始年报</button>
+    <span>本次结果引用到的年报 PDF 原件，可下载后按物理页码核对表格数字</span>
   </div></div>`;
   html += tracePanel(d);
   $("#out").innerHTML = html;
@@ -491,9 +388,8 @@ function renderReport(d) {
 }
 
 function renderAsk(d) {
-  // 切回问答视图时清掉上一份报告，避免按钮亮着却下载到旧报告
-  setDlState("idle");
   const a = d.answer;
+  CITED_DOCS = new Set((a.sources || []).map(s => s.doc_id).filter(Boolean));
   SRC_INDEX = {};
   (a.sources || []).forEach(s => SRC_INDEX[s.id] = s);
   const valid = new Set((a.sources || []).map(s => s.id));

@@ -6,7 +6,9 @@
 #    整套链路重跑一遍是分钟级，启动期做这件事会让健康检查直接超时。
 #    代价是换文档要重新 build 镜像，对演示项目是最划算的交换。
 # 2. 不带 embed_cache（460MB / 16000+ 小文件），拉镜像层慢，运行时缺了只会多花一次 API 调用。
-# 3. 不带 文档/ 原始 PDF —— chunks.jsonl 里已存 raw_text，前端也没有原文下载功能。
+# 3. 文档/ 原始 PDF 要带进镜像：角标能回溯到「切片原文」，但用户还需要能下载
+#    整份年报原件自行核对（25MB / 7 份），这是「可溯源」闭环的最后一环。
+#    不进镜像的话 /api/document 会全部 404。
 FROM python:3.11-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -28,6 +30,7 @@ COPY app.py doctor.py ./
 COPY src/ ./src/
 COPY static/ ./static/
 COPY data/ ./data/
+COPY 文档/ ./文档/
 
 # 兜底清理：.dockerignore 已排除，这里再删一次防止有人绕过
 RUN find . -name "__pycache__" -type d -prune -exec rm -rf {} + \

@@ -28,8 +28,10 @@
 ctr -n k8s.io images pull --platform linux/amd64 \
   docker.1panel.live/library/python:3.11-slim
 
-# ② 代码 + 索引产物放到 stage/app
+# ② 代码 + 索引产物 + 原始年报 PDF 放到 stage/app
 #    索引产物不在仓库里（可重建），先在任何能跑 embedding 的机器上建好索引再拷过来
+#    文档/ 必须一起带上（7 份 PDF / 25MB）：/api/document 从镜像内读原件，
+#    少了它「原始报告下载」会全部 404。pack_image.py 打的是整个 app/ 目录。
 tar xzf pv-src.tgz -C /root && mkdir -p /root/stage && cp -a /root/pv-build /root/stage/app
 
 # ③ 装运行时依赖到 app/.deps（用容器装，不污染宿主机 Python）
@@ -42,9 +44,9 @@ ctr -n k8s.io run --rm --net-host \
 # ④ 组装并导入
 python3 tools/pack_image.py \
   --base docker.1panel.live/library/python:3.11-slim \
-  --stage /root/stage --ref docker.io/library/pv-kb:0.1.5 \
-  --out /root/pv-kb-0.1.5.tar
-ctr -n k8s.io images import --platform linux/amd64 /root/pv-kb-0.1.5.tar
+  --stage /root/stage --ref docker.io/library/pv-kb:0.1.6 \
+  --out /root/pv-kb-0.1.6.tar
+ctr -n k8s.io images import --platform linux/amd64 /root/pv-kb-0.1.6.tar
 ```
 
 镜像 131MB（运行时依赖 185MB 压到 88MB，索引产物 77MB）。
@@ -54,9 +56,9 @@ ctr -n k8s.io images import --platform linux/amd64 /root/pv-kb-0.1.5.tar
 worker 无外网，只能从 master 传：
 
 ```bash
-scp /root/pv-kb-0.1.5.tar root@172.16.60.21:/root/     # slave2
-scp /root/pv-kb-0.1.5.tar root@172.16.60.22:/root/     # slave1
-ssh root@172.16.60.21 "ctr -n k8s.io images import --platform linux/amd64 /root/pv-kb-0.1.5.tar"
+scp /root/pv-kb-0.1.6.tar root@172.16.60.21:/root/     # slave2
+scp /root/pv-kb-0.1.6.tar root@172.16.60.22:/root/     # slave1
+ssh root@172.16.60.21 "ctr -n k8s.io images import --platform linux/amd64 /root/pv-kb-0.1.6.tar"
 ```
 
 ## 4. 部署

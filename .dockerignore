@@ -1,10 +1,10 @@
-# 镜像里不需要的东西：这些都不影响运行时，但会让 build context 从 25MB 涨到 600MB
+# 镜像里不需要的东西：这些都不影响运行时，但会让 build context 涨到 600MB。
+# 注意：文档/ 必须保留 —— 「原始报告下载」要把 7 份年报 PDF 原样提供给用户核对。
 .env
 .env.*
 data/embed_cache/
 data/blocks.jsonl
 data/_backup_*/
-文档/
 .git/
 .vscode/
 .idea/
