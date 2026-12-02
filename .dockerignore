@@ -5,6 +5,9 @@
 data/embed_cache/
 data/blocks.jsonl
 data/blocks/
+# 本地探测用的 Chroma 索引不进镜像；等真正把 RAG_VECTOR_BACKEND 默认切成
+# chroma 时，改为把构建好的 data/chroma 制品打进去（当前默认后端是 qdrant）。
+data/chroma/
 data/_backup_*/
 .git/
 .vscode/

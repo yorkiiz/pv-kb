@@ -6,6 +6,9 @@ metadata:
   name: pv-kb-config
   namespace: pv-kb
 data:
+  # 向量后端：qdrant（默认）/ chroma。切 chroma 时镜像需带
+  # requirements-chroma.txt 装的依赖，并把 data/chroma 索引制品打进去。
+  RAG_VECTOR_BACKEND: "qdrant"
   RAG_EMBED_BACKEND: "openai"
   RAG_EMBED_MODEL: "Qwen/Qwen3-Embedding-0.6B"
   RAG_EMBED_BASE: "https://api.siliconflow.cn/v1"

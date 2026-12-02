@@ -2,6 +2,10 @@
 # 和 requirements.txt 的区别：不含 pymupdf / pymupdf4llm / python-docx / openpyxl，
 # 这四个只在离线 parse 阶段用，而 parse 不在容器里跑（索引产物随镜像发布）。
 # 效果：镜像小一半，节点上构建时内存峰值也低一半——2G 内存的 worker 上这点很关键。
+#
+# 向量后端默认 qdrant，只需下面这些。切到 ChromaDB 时额外装
+# requirements-chroma.txt（chromadb 会拖进 grpcio/tokenizers 等，明显更重，
+# 2G 节点上要先压测构建内存再切，别默认打进镜像）。
 jieba==0.42.1
 numpy>=2.0,<2.5
 qdrant-client==1.20.0

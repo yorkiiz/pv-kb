@@ -2,7 +2,7 @@
 
 用法：
     python doctor.py            # 环境 + 产物检查，不加载模型，几秒出结果
-    python doctor.py --full     # 额外做在线冒烟测试（需要 ollama 在跑，约 1 分钟）
+    python doctor.py --full     # 额外做在线冒烟测试（需在线模型 API 可达，约 1 分钟）
 
 任何一项 MISS 都意味着整条链路会在某处崩掉，按提示修即可。
 """
@@ -31,8 +31,16 @@ def check_env() -> None:
     add("Python 版本", OK if v >= (3, 10) else MISS, f"{v.major}.{v.minor}.{v.micro}")
 
     missing = []
-    for mod in ("pymupdf4llm", "docx", "openpyxl", "jieba", "numpy",
-                "qdrant_client", "networkx", "fastapi", "uvicorn", "requests"):
+    mods = ["pymupdf4llm", "docx", "openpyxl", "jieba", "numpy",
+            "networkx", "fastapi", "uvicorn", "requests"]
+    # 向量后端是可选的：默认 qdrant 只需 qdrant_client，切到 chroma 才需要 chromadb。
+    # 路由层本身延迟导入，这里 import 不会触发未安装后端的依赖。
+    try:
+        from src.index import vector
+        mods.append("chromadb" if vector.name() == "chroma" else "qdrant_client")
+    except Exception:
+        mods.append("qdrant_client")
+    for mod in mods:
         try:
             __import__(mod)
         except Exception:
@@ -91,16 +99,17 @@ def check_products() -> dict:
     add("BM25 索引", OK if bm.exists() else MISS,
         f"{bm.stat().st_size // 1024} KB" if bm.exists() else "先跑 python -m src.index.bm25")
 
-    qd = DATA / "qdrant"
+    # 索引目录随后端走：qdrant → data/qdrant，chroma → data/chroma。
+    # 不能写死路径，否则切后端后 doctor 会盯着另一份目录误报"索引已建"。
     try:
         from src.index import vector
-        mode = vector.backend()
+        vdir, mode, vname = vector.store_path(), vector.backend(), vector.name()
     except Exception:
-        mode = "未知"
-    if qd.exists():
-        add("向量索引 qdrant", OK, f"{mode} 已建")
+        vdir, mode, vname = None, "未知", "未知"
+    if vdir is not None and vdir.exists():
+        add(f"向量索引 {vname}", OK, f"{mode} 已建")
     else:
-        add("向量索引 qdrant", MISS, f"{mode} 缺索引，先跑 python -m src.index.vector")
+        add(f"向量索引 {vname}", MISS, f"{mode} 缺索引，先跑 python -m src.index.vector")
 
     kg = DATA / "kg.pkl"
     if kg.exists():
@@ -197,7 +206,12 @@ def check_embed_meta() -> None:
     """索引是用哪个 embedding 模型建的 —— 和后端不一致就是检索错乱的前兆。"""
     from src import llm
 
-    meta_path = DATA / "qdrant" / "embed_meta.json"
+    # 两个后端各写各的 meta，避免「建在 chroma、却读到 qdrant 的旧模型记录」。
+    try:
+        from src.index import vector
+        meta_path = vector.meta_path()
+    except Exception:
+        meta_path = DATA / "qdrant" / "embed_meta.json"
     if not meta_path.exists():
         add("索引来源", WARN, "无 embed_meta.json（旧索引），无法确认建索引用的是哪个模型")
         return
@@ -292,7 +306,7 @@ def main() -> int:
         for name, _, detail in bad:
             print(f"  · {name}: {detail}")
     if not full:
-        print("\n提示：加 --full 可做在线冒烟测试（需 ollama 在跑）")
+        print("\n提示：加 --full 可做在线冒烟测试（需在线模型 API 可达）")
     print()
     return 1 if bad else 0
 

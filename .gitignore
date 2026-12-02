@@ -20,6 +20,8 @@ k8s/*.pem
 data/embed_cache/
 # 向量索引，python -m src.index.vector 重建
 data/qdrant/
+# ChromaDB 后端索引（RAG_VECTOR_BACKEND=chroma 时生成）
+data/chroma/
 # 切片库，python -m src.index.store 重建
 data/pv.db
 # BM25 索引，秒级重建

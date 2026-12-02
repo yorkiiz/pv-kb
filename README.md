@@ -40,7 +40,7 @@ docx/pdf ──parse.py──▶ blocks(带 doc_id/page/section/kind)
               │
               ├─chunk.py──▶ chunks(章节内聚合、表格不切断)
               │                ├─ bm25.py    → data/bm25.pkl
-              │                ├─ vector.py  → data/qdrant (1024 维)
+              │                ├─ vector.py  → data/qdrant | data/chroma (1024 维)
               │                └─ kg_pv.py   → data/kg.pkl
               │
 【在线】
@@ -259,7 +259,8 @@ query ──rewrite.py──▶ 实体归一(隆基→隆基绿能 / 中环→TC
 `unsupported_numbers`，前端标红），但**标红不等于答对**：它给出的是错数字。
 
 所以修在检索侧：路由识别出**只点名一家公司**时，BM25 结果按 `doc_id` 前缀过滤、
-向量检索下推 Qdrant 的 `company` payload 过滤，两路都锁在这家公司自己的年报里。
+向量检索下推向量库的 `company` 过滤（Qdrant payload filter / Chroma where），
+两路都锁在这家公司自己的年报里。
 `chain`（产业链位置）和多主体/报告类问题不锁——它们本来就要跨文档。
 
 > 可迁移的教训：**过滤要下推到召回，不能靠生成侧兜底**。
@@ -282,7 +283,7 @@ pip install -r requirements.txt
 cp .env.example .env                              # 填上 RAG_EMBED_KEY
 ```
 
-**索引产物不入库**（`data/qdrant`、`data/pv.db`、`data/bm25.pkl`、`data/chunks.jsonl` 都是可重建的，
+**索引产物不入库**（`data/qdrant` / `data/chroma`、`data/pv.db`、`data/bm25.pkl`、`data/chunks.jsonl` 都是可重建的，
 合计约 80MB，进 Git 只会让 clone 变慢）。所以 clone 之后必须先建一次索引——
 原始 PDF 在 `文档/`，已经随仓库提供，不需要自己下载。
 
@@ -294,7 +295,7 @@ python -m src.ingest.parse     # 文档 → blocks
 python -m src.ingest.chunk     # blocks → chunks，并同步写 data/pv.db
 python -m src.index.store      # chunks.jsonl → data/pv.db（切片库，权威副本）
 python -m src.index.bm25       # BM25 索引
-python -m src.index.vector     # 向量索引（在线 embedding 约 1 分钟；本地 ollama 约 25 分钟）
+python -m src.index.vector     # 向量索引（在线 embedding 约 1 分钟；默认 qdrant，切换见下文）
 python -m src.index.kg_pv      # 图谱
 python -m src.eval.run_eval --k 5 --answers   # 回归：13 题检索指标 + 答案正确率
 ```
@@ -372,6 +373,30 @@ set RAG_WEB=always    # 每题都试（排障用，会慢 2-5 秒）
 前端右上角「联网补充」勾选框可对单次请求强制开关，优先级高于环境变量。
 外部接口一律走 `curl` 子进程——`requests` 的 TLS 指纹会被东财搜索接口识别，
 只返回 698 字节的降级内容（实测）。
+
+### 向量后端切换（Qdrant / ChromaDB）
+
+默认 `qdrant`，零额外依赖。切到 Chroma：
+
+```bash
+pip install -r requirements-chroma.txt
+set RAG_VECTOR_BACKEND=chroma        # Linux 用 export
+python -m src.index.vector           # 重建索引到 data/chroma
+python doctor.py                     # 自检会显示当前后端与索引目录
+```
+
+**硬约束：两个后端都不启用任何本地 embedding 模型**，向量一律由在线
+`src.llm.embed()` 计算（1024 维）。Chroma 默认会给 collection 绑定本地
+ONNX MiniLM（384 维），`vector_chroma.py` 用 `embedding_function=None`
+显式禁用，并在 `add/query` 时传在线算好的向量、对维度做断言。
+看到 384 维即属故障。
+
+适配层抹平的差异：`distance → score`（Chroma 返回 cosine distance，
+需转成「越大越好」的相似度）、点 id 转 `str`、metadata 只收标量、
+`where` 过滤无 payload 索引（大规模下按公司过滤会比 Qdrant 慢，
+这一项要在规模压测里量化）。切后端**不需要重建 embed_cache / BM25 / pv.db**，
+但必须重建向量索引，并用 `src.eval.ablation` 重扫 RRF / BLEND / W_TABLE 权重
+——分数分布变了，旧权重是另一套语料/后端下标定的。
 
 ### 向量索引换服务模式（多 worker / 多进程共享）
 
@@ -639,7 +664,7 @@ BM25 的 IDF 让「组件及电池」这个低频串拿到高权重，精确命�
 | 前端 | 链路可视化为主 | 报告/角标/原文抽屉为主 |
 | 新数据 | 只有本地年报 | 时效性问题走联网补充（东财搜索，强制带发布日期+链接） |
 | 切片存储 | jsonl，顺序靠插入约定 | SQLite，`seq` 显式，取上下文 O(log N) |
-| 向量索引 | 本地目录 | 本地 / 服务双模（`QDRANT_URL` 切换，客户端单例） |
+| 向量索引 | 本地目录 | 双后端（`RAG_VECTOR_BACKEND` 切 qdrant/chroma）+ Qdrant 本地/服务双模，客户端单例 |
 | 评测 | 24 dev + 10 test | 13 题（无留出集，见 §7） |
 
 ---

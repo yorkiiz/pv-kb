@@ -57,7 +57,7 @@ def index() -> FileResponse:
 def ping() -> dict:
     """存活探针专用：不碰任何外部依赖。
 
-    /api/health 会真的去探 ollama 和 embedding 服务的连通性，这在无外网的节点上
+    /api/health 会真的去探在线 embedding / chat API 的连通性，这在无外网的节点上
     要卡 30 秒以上——拿它当 livenessProbe，Pod 会在就绪之前就被判死。
     探针只该回答"进程还能不能处理 HTTP"，外部依赖是否可用是业务诊断，不是存活条件。
     """
@@ -66,7 +66,10 @@ def ping() -> dict:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"ollama": llm.health(), "chunks": len(chunk_store())}
+    h = llm.health()
+    # 保留 "ollama" 键兼容旧调用方；两个模型后端现在都走在线 API，
+    # 语义应是「模型服务健康度」，另给一个语义准确的别名。
+    return {"ollama": h, "models": h, "chunks": len(chunk_store())}
 
 
 @app.get("/api/stats")

@@ -1,0 +1,13 @@
+# ChromaDB 后端（可选依赖，默认向量后端仍是 Qdrant）
+# 切换方式：
+#   pip install -r requirements-chroma.txt
+#   set RAG_VECTOR_BACKEND=chroma        (Windows) / export (Linux)
+#   python -m src.index.vector           # 重建向量索引到 data/chroma
+#
+# 硬约束：本项目不启用任何本地 embedding / 本地 chat 模型，全部走在线
+# OpenAI 兼容 API（见 .env 与 k8s/10-configmap.yaml）。
+# chromadb 会拖进 onnxruntime，仅作为库依赖，不得作为推理后端：
+#   src/index/vector_chroma.py 中 embedding_function=None，
+#   add/query 显式传 src.llm.embed() 算出的 1024 维向量，并做 dim 断言。
+# 若发现索引维度变成 384，说明默认 ONNX MiniLM EF 被触发，属严重故障。
+chromadb==1.5.9

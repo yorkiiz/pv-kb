@@ -38,7 +38,8 @@ RUN find . -name "__pycache__" -type d -prune -exec rm -rf {} + \
 
 EXPOSE 8000
 
-# workers 必须是 1。QdrantClient(path=...) 是本地文件模式，用进程内文件锁独占
-# data/qdrant；开第二个 worker 会直接抛 "already accessed by another instance"。
-# 要扩并发只能换 Qdrant 服务端模式，不是加 worker。
+# workers 必须是 1。两种本地向量后端都是单进程独占：qdrant 的 LMDB 文件锁
+# （data/qdrant）、chroma 的 SQLite 单写（data/chroma）。开第二个 worker 会抛
+# "already accessed by another instance" 或静默拿到空索引。
+# 要扩并发只能换向量库服务模式，不是加 worker。
 CMD ["python", "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
