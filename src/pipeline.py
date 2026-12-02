@@ -102,8 +102,13 @@ def _pin_financial_summary(cand: list[dict], hy: dict,
 def _retrieve(nq: str, rt: dict, top_k: int) -> tuple[dict, dict | None, list[dict]]:
     """按策略取候选块 + 图谱事实。两条出口共用。"""
     if rt["strategy"] == "multi_doc":
-        from src.index.kg_pv import CORE_COMPANIES
-        md = hybrid.retrieve_by_doc(nq, CORE_COMPANIES, per_doc=1)
+        # 按「当前索引里真实存在的公司」逐家召回：现在 7 家就发 7 次，
+        # 200 篇全量重建后自动变 39 家，不用再改代码。
+        # 若直接传 ALL_COMPANIES(39)，索引没建全时会对 32 家各白跑一次
+        # 在线 embedding 再返回空；若传 CORE_COMPANIES(7)，扩库后跨公司
+        # 对比题又会只覆盖 7 家 —— 两头都不对。
+        from src.companies import indexed_companies
+        md = hybrid.retrieve_by_doc(nq, indexed_companies(), per_doc=1)
         results = list(md["results"])
 
         # 跨公司对比**必须**同时走图：这类问题的答案是一个名次，

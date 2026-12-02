@@ -1,12 +1,17 @@
-# 镜像里不需要的东西：这些都不影响运行时，但会让 build context 涨到 600MB。
-# 注意：文档/ 必须保留 —— 「原始报告下载」要把 7 份年报 PDF 原样提供给用户核对。
+# 镜像里不需要的东西：这些都不影响运行时，但会让 build context 涨到几百 MB。
+# 200 篇语料下 data/embed_cache/ 实测 16945 文件 / 424MB，data/blocks/ 也会
+# 长到几百 MB，不打掉会直接拖垮镜像体积和冷启动。
+# 注意：文档/ 必须保留 —— 「原始报告下载」要把语料 PDF 原样提供给用户核对
+# （7 份年报 → 200 篇公告都走这个接口，无需改前端）。
 .env
 .env.*
 data/embed_cache/
 data/blocks.jsonl
 data/blocks/
-# 本地探测用的 Chroma 索引不进镜像；等真正把 RAG_VECTOR_BACKEND 默认切成
-# chroma 时，改为把构建好的 data/chroma 制品打进去（当前默认后端是 qdrant）。
+# 当前默认后端 qdrant，只带 data/qdrant/；本地探测用的 Chroma 索引不进镜像。
+# 切 chroma 时反过来：排除 data/qdrant/、保留构建好的 data/chroma 制品。
+# 注意 K8s 实际走 tools/pack_image.py，那条路径上 .dockerignore **不生效**，
+# 由 --vector-backend 参数控制保留哪一套（见 build_filter），两处必须一致。
 data/chroma/
 data/_backup_*/
 .git/

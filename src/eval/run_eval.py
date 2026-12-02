@@ -19,16 +19,27 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]  # 项目根，随文件位置推导
+# 默认值保留向后兼容；扩到 200 篇后用 --eval-set / --out 指向新评测集与报告，
+# 避免 gen_eval.py 生成的题永远不被读到、或不同后端的报告互相覆盖。
 EVAL = ROOT / "data" / "eval_set.jsonl"
 OUT = ROOT / "data" / "eval_report.json"
 
 
-def load_set(split: str = "all") -> list[dict]:
-    """dev = q01-q24（用于校准权重），test = q25-q34（留出集，只看不调）。"""
-    data = [json.loads(l) for l in EVAL.open(encoding="utf-8")]
+def load_set(split: str = "all", eval_path: str | Path | None = None) -> list[dict]:
+    """加载评测集。dev 用于校准权重，test 是留出集只看不调。
+
+    切分按**实际题数**的 70% 算，不再写死 cut=24：那是旧项目 34 题时代的值，
+    在 13 题集上跑 `--split test` 会得到空列表并触发除零；在 100+ 题的
+    v2 评测集上又会把绝大部分题错划进 dev。
+    """
+    path = ROOT / eval_path if eval_path else EVAL
+    data = [json.loads(l) for l in Path(path).open(encoding="utf-8")]
+    if not data:
+        raise ValueError(f"评测集为空: {path}")
     if split == "all":
         return data
-    cut = 24
+    cut = max(1, int(len(data) * 0.7))
+    cut = min(cut, len(data) - 1)  # 保证 test 至少 1 题
     return data[:cut] if split == "dev" else data[cut:]
 
 
@@ -49,7 +60,26 @@ def check_facts(answer: str, must_contain: list) -> bool:
     return True
 
 
-def hit_evidence(chunks: list[dict], evidence: list[list]) -> bool:
+def hit_evidence(chunks: list[dict], evidence: list[list],
+                 evidence_docs: list[str] | None = None,
+                 min_cover: float = 0.6) -> bool:
+    """检索层是否命中 gold 证据。
+
+    两种口径：
+    - 普通题：命中任意一个 (doc_id, page) 即算命中；
+    - 跨公司题（带 evidence_docs）：改判「覆盖了多少家文档」，
+      至少命中 min(全部, max(2, 比例算出的家数)) 家才算过。否则 top-k
+      里只要出现一家就算 recall=1，跨文档对比的翻车方式（只召回一家）
+      根本测不出来。绝对下限 2 家是必需的：200 篇下 evidence_docs 可能
+      几十个 doc，而 top-5 最多来自 5 个 doc，纯比例口径会恒 FAIL。
+
+    evidence 为空且无 evidence_docs 时返回 True（拒答题不考察召回）。
+    """
+    got_docs = {c["doc_id"] for c in chunks}
+    if evidence_docs:
+        want = set(evidence_docs)
+        need = min(len(want), max(2, int(len(want) * min_cover)))
+        return len(got_docs & want) >= need
     if not evidence:
         return True
     got = {(c["doc_id"], int(c["page"])) for c in chunks}
@@ -89,20 +119,33 @@ CONFIGS = {
 }
 
 
-def eval_retrieval(k: int = 5, split: str = "all") -> dict:
-    data = load_set(split)
+def eval_retrieval(k: int = 5, split: str = "all",
+                   eval_path: str | Path | None = None) -> dict:
+    data = load_set(split, eval_path)
     report = {}
     for name, fn in CONFIGS.items():
         hits, mrrs = 0, []
         per_type: dict[str, list[int]] = {}
         for item in data:
             chunks = fn(item["q"], k)
-            ok = hit_evidence(chunks, item["evidence"])
+            docs = item.get("evidence_docs")
+            ok = hit_evidence(chunks, item.get("evidence", []), docs)
             hits += int(ok)
             per_type.setdefault(item["type"], []).append(int(ok))
-            # MRR：第一个命中的名次
+            # MRR：第一个命中的名次。跨公司题按「第几家文档被召回」算，
+            # 否则它 evidence 里的页很多、rank 恒为 1，MRR 没意义。
             rank = 0
-            if item["evidence"]:
+            if docs:
+                want_d = set(docs)
+                # 与 hit_evidence 的覆盖率口径保持一致（至少 2 家）
+                need = min(len(want_d), max(2, int(len(want_d) * 0.6)))
+                seen = set()
+                for i, c in enumerate(chunks, 1):
+                    seen.add(c["doc_id"])
+                    if len(seen & want_d) >= need:
+                        rank = i
+                        break
+            elif item.get("evidence"):
                 want = {(e[0], int(e[1])) for e in item["evidence"]}
                 for i, c in enumerate(chunks, 1):
                     if (c["doc_id"], int(c["page"])) in want:
@@ -119,8 +162,9 @@ def eval_retrieval(k: int = 5, split: str = "all") -> dict:
     return report
 
 
-def eval_answers(k: int = 5, limit: int | None = None, split: str = "all") -> dict:
-    data = load_set(split)
+def eval_answers(k: int = 5, limit: int | None = None, split: str = "all",
+                 eval_path: str | Path | None = None) -> dict:
+    data = load_set(split, eval_path)
     data = data[:limit] if limit else data
     ok, abst_ok, abst_n, rows = 0, 0, 0, []
     for i, item in enumerate(data, 1):
@@ -146,25 +190,39 @@ def eval_answers(k: int = 5, limit: int | None = None, split: str = "all") -> di
 
 
 def main() -> None:
+    global OUT
     ap = argparse.ArgumentParser()
     ap.add_argument("--k", type=int, default=5)
     ap.add_argument("--answers", action="store_true")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--split", default="all", choices=["all", "dev", "test"])
+    # 扩到 200 篇后评测集会换（gen_eval.py 生成 v2），报告也要能分开留档，
+    # 不再把「7 份年报基线」和「200 篇全量」写进同一个文件互相覆盖。
+    ap.add_argument("--eval-set", default=None,
+                    help="评测集路径，默认 data/eval_set.jsonl")
+    ap.add_argument("--out", default=None,
+                    help="报告输出路径，默认 data/eval_report.json")
     args = ap.parse_args()
+    if args.out:
+        OUT = ROOT / args.out
 
     # 报告必须自带后端归属：Qdrant 与 Chroma 同为 cosine 量纲时检索指标会
     # 逐项相同，没有这个字段就分不清这份报告跑在哪个库上，go/no-go 对比
     # 会失去证据意义（2026-12-02 迁移时踩过）。
     result = {"k": args.k,
               "vector_backend": os.environ.get("RAG_VECTOR_BACKEND", "qdrant").lower()}
-    result["retrieval"] = eval_retrieval(args.k, args.split)
+    if args.eval_set:
+        result["eval_set"] = str(args.eval_set)
+    result["retrieval"] = eval_retrieval(args.k, args.split, args.eval_set)
     if args.answers:
         print("\n--- 答案层（完整链路）---")
-        result["answer"] = eval_answers(args.k, args.limit, args.split)
+        result["answer"] = eval_answers(args.k, args.limit, args.split, args.eval_set)
+        abst = result["answer"]["abstain_accuracy"]
+        # 新生成的 v2 评测集可能没有 abstain 题，别打印 None 当作指标
         print(f"\n答案正确率 {result['answer']['accuracy']:.3f}  "
-              f"拒答正确率 {result['answer']['abstain_accuracy']}")
+              f"拒答正确率 {abst if abst is not None else 'N/A(本集无拒答题)'}")
 
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\n-> {OUT}")
 

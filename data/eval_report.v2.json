@@ -1,0 +1,51 @@
+{
+  "k": 5,
+  "vector_backend": "qdrant",
+  "eval_set": "data/eval_set_v2.jsonl",
+  "retrieval": {
+    "bm25": {
+      "recall@k": 0.276,
+      "mrr": 0.119,
+      "by_type": {
+        "single": 0.15,
+        "year_confuse": 0.15,
+        "metric_confuse": 0.3,
+        "multi_doc": 0.75,
+        "abstain": 1.0
+      }
+    },
+    "vector": {
+      "recall@k": 0.931,
+      "mrr": 0.597,
+      "by_type": {
+        "single": 0.9,
+        "year_confuse": 1.0,
+        "metric_confuse": 1.0,
+        "multi_doc": 0.5,
+        "abstain": 1.0
+      }
+    },
+    "hybrid_rrf": {
+      "recall@k": 0.879,
+      "mrr": 0.542,
+      "by_type": {
+        "single": 0.85,
+        "year_confuse": 0.85,
+        "metric_confuse": 1.0,
+        "multi_doc": 0.75,
+        "abstain": 1.0
+      }
+    },
+    "hybrid_rerank": {
+      "recall@k": 0.983,
+      "mrr": 0.803,
+      "by_type": {
+        "single": 1.0,
+        "year_confuse": 1.0,
+        "metric_confuse": 1.0,
+        "multi_doc": 0.75,
+        "abstain": 1.0
+      }
+    }
+  }
+}

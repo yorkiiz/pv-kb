@@ -35,8 +35,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from src.companies import (ALL_COMPANIES, company_of,   # noqa: E402
+                           indexed_companies)
 from src.index import store, vector            # noqa: E402
-from src.index.kg_pv import CORE_COMPANIES     # noqa: E402
 
 
 def check(cond: bool, label: str) -> bool:
@@ -87,9 +88,16 @@ def metadata_parity() -> bool:
 
     empty = sum(1 for m in metas if not m.get("company"))
     ok &= check(empty == 0, f"company 字段无空值（空值={empty}）")
+    # 按「当前索引里真实存在的公司」校验，7 份年报和 200 篇全量重建后都能跑；
+    # 不能写死 7 家，否则扩库后这脚本反而成了倒退的口径。
+    want = set(indexed_companies())
     covered = {m.get("company") for m in metas}
-    ok &= check(covered == set(CORE_COMPANIES),
-                f"company 覆盖全部 {len(CORE_COMPANIES)} 家（实际 {len(covered)} 家）")
+    ok &= check(covered == want,
+                f"company 覆盖索引内全部 {len(want)} 家（实际 {len(covered)} 家）")
+    # 每个 company 值都必须是语料清单里的合法公司或可识别的头部，
+    # 防止 company_of() 把 32 家新公司归成奇怪的字符串。
+    unknown = {c for c in covered if c not in set(ALL_COMPANIES)}
+    ok &= check(not unknown, f"company 值均在语料清单内（异常 {sorted(unknown)[:5]}）")
 
     # /api/source 回溯抽样：neighbors 的 doc_id / target.page 都要对得上
     probe = [m["chunk_id"] for m in metas[:3] + metas[-2:]]
@@ -110,7 +118,8 @@ def retrieval_side() -> bool:
 
     print("\n=== 2. 逐家公司 Chroma where 过滤隔离 ===")
     ok = True
-    for co in CORE_COMPANIES:
+    companies = indexed_companies()
+    for co in companies:
         hits = vector.search("营业收入 净利润 主要会计数据", top_k=10, company=co)
         bad = [h for h in hits if h["chunk"].get("company") != co
                or not h["chunk"]["doc_id"].startswith(co)]
@@ -118,16 +127,15 @@ def retrieval_side() -> bool:
                     f"{co}: {len(hits)} 条, 越界 {len(bad)}")
 
     print("\n=== 3. retrieve_by_doc 跨公司对比 ===")
-    r = retrieve_by_doc("2025年营业收入是多少", list(CORE_COMPANIES), per_doc=2)
+    r = retrieve_by_doc("2025年营业收入是多少", companies, per_doc=2)
     cnt, leak = Counter(), []
     for c in r["results"]:
-        owner = next((co for co in CORE_COMPANIES
-                      if c["doc_id"].startswith(co)), None)
-        if owner:
+        owner = company_of(c["doc_id"])
+        if owner in companies:
             cnt[owner] += 1
         else:
             leak.append(c["doc_id"])
-    ok &= check(len(cnt) == len(CORE_COMPANIES) and not leak,
+    ok &= check(len(cnt) == len(companies) and not leak,
                 f"每家都有代表块 {dict(cnt)}，无法归属 {len(leak)}")
 
     print("\n=== 4. 跨公司污染防护（历史踩坑题）===")

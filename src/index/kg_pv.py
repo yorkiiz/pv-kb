@@ -24,14 +24,15 @@ from pathlib import Path
 
 import networkx as nx
 
+# 公司清单唯一真源（从 corpus_manifest.json 读 39 家）。这里 import 后
+# 在模块内可直接用，也顺带 re-export：既有代码里的
+# `from src.index.kg_pv import CORE_COMPANIES` 全部不用改。
+from src.companies import ALL_COMPANIES, CORE_COMPANIES, company_of
+
 ROOT = Path(__file__).resolve().parents[2]
 CHUNKS = ROOT / "data" / "chunks.jsonl"
 GRAPH = ROOT / "data" / "kg.pkl"
 GRAPH_JSON = ROOT / "data" / "kg.json"
-
-# ---------------- 公司 ----------------
-CORE_COMPANIES = ["隆基绿能", "通威股份", "阳光电源", "TCL中环",
-                  "晶澳科技", "天合光能", "大全能源"]
 
 # ---------------- 产业链骨架 ----------------
 # 顺序即上下游关系。这是整个图谱的脊梁，手写而非抽取。
@@ -160,11 +161,10 @@ def cell(row: list[str], i: int | None) -> str:
 
 
 def doc_company(doc_id: str) -> str | None:
-    head = doc_id.split("：")[0].split(":")[0]
-    for c in CORE_COMPANIES:
-        if c in head:
-            return c
-    return None
+    """统一走 src.companies.company_of()，与两个向量后端的 company 字段
+    保持同一判据。旧实现用 `for c in CORE_COMPANIES: if c in head`，
+    只认 7 家且是包含匹配，和 vector_*.py 的前缀匹配两套口径。"""
+    return company_of(doc_id) or None
 
 
 BAD_PRODUCT = ("合计", "小计", "其他", "总计", "其中", "减：", "分部间", "抵销")
@@ -470,7 +470,8 @@ def text_relations(chunk: dict, company: str | None) -> list[dict]:
 def extract_mentions(chunk: dict) -> list[tuple[str, str]]:
     text, doc = chunk["raw_text"], chunk["doc_id"]
     found: list[tuple[str, str]] = []
-    for c in CORE_COMPANIES:
+    # 39 家全覆盖：漏掉的公司不会产生 Company 提及，图谱里就查不到它。
+    for c in ALL_COMPANIES:
         if c in doc or c in text:
             found.append(("Company", c))
     for seg in CHAIN:
@@ -498,7 +499,10 @@ def build() -> nx.MultiDiGraph:
                    relation="UPSTREAM_OF", source_chunk="", doc_id="行业常识",
                    page=0, amount="", ratio="", evidence=f"{a}是{b}的上游")
 
-    for c in CORE_COMPANIES:
+    # 39 家全部建节点。MAIN_SEGMENT 只标了 7 家的主营环节，其余 32 家
+    # 暂时没有 BELONGS_TO 边 —— 不编造行业知识，下面的剪枝对 Company
+    # 放行即可（否则这 32 个节点会被当成孤立节点直接删掉）。
+    for c in ALL_COMPANIES:
         g.add_node(node_id("Company", c), name=c, type="Company")
         for seg in MAIN_SEGMENT.get(c, []):
             g.add_edge(node_id("Company", c), node_id("Segment", seg),
@@ -546,8 +550,13 @@ def build() -> nx.MultiDiGraph:
                    evidence=r["evidence"], by="text", weight=r["weight"])
         stats["USES_TECH"] += 1
 
-    # 剪掉没有任何边的实体节点，否则子图扩展会被噪声污染
-    iso = [n for n in g.nodes if g.degree(n) == 0]
+    # 剪掉没有任何边的实体节点，否则子图扩展会被噪声污染。
+    # 例外：Company 节点必须保留。39 家里只有 7 家标了 MAIN_SEGMENT，
+    # 其余 32 家若还没从正文抽到关系就会是孤立点；删掉它们等于
+    # 让 graph_rag.link() 永远链不上这 32 家，扩库就白扩了。
+    iso = [n for n in g.nodes
+           if g.degree(n) == 0
+           and g.nodes[n].get("type") != "Company"]
     g.remove_nodes_from(iso)
 
     with GRAPH.open("wb") as f:
@@ -594,7 +603,7 @@ if __name__ == "__main__":
     s = stats(g)
     print("节点类型:", s["nodes_by_type"])
     print("关系类型:", s["edges_by_relation"])
-    for c in CORE_COMPANIES:
+    for c in ALL_COMPANIES:
         n = node_id("Company", c)
         if g.has_node(n):
             prods = [v.split(":", 1)[1] for _, v, d in g.out_edges(n, data=True)

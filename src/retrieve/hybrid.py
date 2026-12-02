@@ -59,7 +59,9 @@ HEADLINE_FINGERPRINT = ("归属于上市公司股东的净利润", "基本每股
 # 对光伏 query 恒为 0 —— 每块都加到 0，等于把重排最可靠的一个信号关掉了。
 # 而 W_DOC=0.10 本该把「问隆基却召回通威」的块压下去，
 # 现在它什么都不做，重排就退化成纯 IDF 覆盖度排序。
-from src.index.kg_pv import CORE_COMPANIES as COMPANIES  # noqa: E402
+# 39 家全覆盖：漏掉的公司 query 会让 q_companies=[]，W_DOC 这个
+# 最可靠的重排信号静默归零（影视域踩过的坑，别在光伏域重演）。
+from src.companies import ALL_COMPANIES as COMPANIES  # noqa: E402
 COMPANIES = tuple(COMPANIES)
 
 

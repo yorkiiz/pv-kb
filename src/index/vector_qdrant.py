@@ -34,7 +34,7 @@ from pathlib import Path
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
-from src.index.kg_pv import CORE_COMPANIES
+from src.companies import company_of
 from src.llm import EMBED_BACKEND, EMBED_MODEL, embed
 
 ROOT = Path(__file__).resolve().parents[2]  # 项目根，随文件位置推导
@@ -146,10 +146,10 @@ def build() -> None:
                 "chunk_id": c["chunk_id"],
                 "doc_id": c["doc_id"],
                 # company 字段是按公司过滤检索的唯一依据（跨公司对比要按 doc 分别召回）。
-                # 这行如果留成别的域的硬编码名单，过滤会永远返回空，
-                # 而报错信息是"没结果"，不是"字段为空"——极难排查。
-                "company": next((x for x in CORE_COMPANIES
-                                 if c["doc_id"].startswith(x)), ""),
+                # 走 src.companies.company_of()：39 家全覆盖，绝不返回空串。
+                # 旧实现遍历写死的 7 家，32 家公司会静默落空串，payload filter
+                # 返回 0 条，而报错信息是"没结果"不是"字段为空"，极难排查。
+                "company": company_of(c["doc_id"]),
                 "source": c["source"],
                 "page": c["page"],
                 "section": c["section"],

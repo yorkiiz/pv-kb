@@ -147,14 +147,16 @@ def check_company_attribution(sentences: list[dict],
     不把网页正文也算进「合法出处」，这类句子会被全部标红；
     一整屏红色等于把校验机制废掉——误报比漏报更伤可信度。
     """
-    from src.index.kg_pv import CORE_COMPANIES
+    from src.companies import ALL_COMPANIES
 
     if docs is None:
         docs = list(doc_corpus().items())
     web = re.sub(r"\s+", "", " ".join(web_texts or ()))
 
     for s in sentences:
-        hit = [c for c in CORE_COMPANIES if c in s.get("text", "")]
+        # 39 家全覆盖：旧名单只认 7 家，其余公司的句子 hit 为空会
+        # 直接跳过校验，张冠李戴的数字不会被标红。
+        hit = [c for c in ALL_COMPANIES if c in s.get("text", "")]
         if len(hit) != 1:
             continue
         comp = hit[0]

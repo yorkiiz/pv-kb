@@ -68,6 +68,17 @@ spec:
             # 实测稳态 RSS 244MB（cgroup memory.current，含 SQLite 切片库 + Qdrant 本地索引
             # mmap + Python 运行时 + jieba 词典）。request 320Mi 是为了排得进 2G 的 worker，
             # limit 600Mi 留了 2.5 倍余量应付报告生成时的多节并发。
+            #
+            # 【200 篇语料上线前必须重设，别直接照抄 1Gi】
+            # store.chunk_store() 把全库 chunk 以 dict 常驻，是 RSS 主因。本地实测：
+            #   7 份年报 4547 chunks -> dict 12.9MB / pv.db 9.98MB / bm25.pkl 3.94MB
+            #   按 200/7 线性外推约 13 万 chunks -> dict ~369MB、bm25 ~110MB
+            # 叠上 Python/jieba/报告生成峰值后 RSS 大概率超 600Mi。但节点只有 2G
+            # 且无 swap，limit 给 1Gi 时新旧 Pod 并存会整机 OOM（下方注释，已踩过）。
+            # 顺序：① 全量重建后实测 cgroup memory.current（含报告生成峰值）
+            #       ② 若 >600Mi：先把 worker 升到 4G，或把 chunk_store 改成按需
+            #          SQLite 查询 / LRU（根因，2000 篇同样要做）
+            #       ③ 按实测值 ×1.5 重设 requests/limits，保持 replicas:1 + Recreate
             requests:
               cpu: 200m
               memory: 320Mi

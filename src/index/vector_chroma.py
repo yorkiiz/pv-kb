@@ -31,7 +31,7 @@ import threading
 import time
 from pathlib import Path
 
-from src.index.kg_pv import CORE_COMPANIES
+from src.companies import company_of
 from src.llm import EMBED_BACKEND, EMBED_MODEL, embed
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -83,8 +83,10 @@ def _metadata(c: dict) -> dict:
         "chunk_id": _scalar(c["chunk_id"]),
         "doc_id": _scalar(c["doc_id"]),
         # company 是按公司过滤检索的唯一依据，字段名和取值必须和 Qdrant 一致。
-        "company": _scalar(next((x for x in CORE_COMPANIES
-                                 if c["doc_id"].startswith(x)), "")),
+        # 走 src.companies.company_of()：39 家全覆盖，且绝不返回空串。
+        # 旧实现遍历写死的 7 家 CORE_COMPANIES，32 家公司会静默落空串，
+        # 导致 where 过滤返回 0 条、角标回溯找不到来源。
+        "company": _scalar(company_of(c["doc_id"])),
         "source": _scalar(c.get("source", "")),
         "page": int(c.get("page", 0)),
         "section": _scalar(c.get("section", "")),

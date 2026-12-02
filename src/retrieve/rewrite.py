@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 
-from src.index.kg_pv import CORE_COMPANIES
+from src.companies import ALL_COMPANIES, CORE_COMPANIES
 
 CORP_SUFFIX_WORDS = ("绿能", "股份", "电源", "科技", "光能", "能源", "材料",
                      "集团", "控股", "有限公司")
@@ -31,6 +31,14 @@ ALIAS = {
     "TCL中环": ["中环", "TCL"],
     "隆基绿能": ["隆基股份"],
 }
+
+# 扩到 39 家后的安全边界：全称匹配对全部 39 家开放（用户打全称就能识别），
+# 但「简称 → 全称」的改写只对下面这些公司开放。
+# 原因：39 家里有一批名字剥后缀会得到 2 字短名（如「晶科」「林洋」），
+# 而 AMBIGUOUS 守卫只覆盖阳光/大全/天合三个；贸然给全部公司派生短名，
+# 会把「阳光充足」「晶科怎么样」这类日常表述误改写，规则归一最怕误伤。
+# 32 家新公司靠全称匹配已经够用，不为了省几个字引入幻觉。
+SHORTNAME_OK = set(CORE_COMPANIES) | set(ALIAS)
 
 # 短名本身是日常用语，看到这些后文说明不是指公司
 AMBIGUOUS = {
@@ -46,6 +54,9 @@ def short_name(full: str) -> str:
 
 
 def candidates(full: str) -> list[str]:
+    """只对 SHORTNAME_OK 里的公司派生简称；其余公司只做全称匹配。"""
+    if full not in SHORTNAME_OK:
+        return []
     out = [short_name(full)] + ALIAS.get(full, [])
     seen, res = set(), []
     for c in out:
@@ -57,7 +68,7 @@ def candidates(full: str) -> list[str]:
 
 def normalize(query: str, companies: list[str] | None = None) -> dict:
     """把 query 里的公司简称补全为全称。幂等。"""
-    companies = companies if companies is not None else CORE_COMPANIES
+    companies = companies if companies is not None else ALL_COMPANIES
     out = query
     hit: list[str] = []
 

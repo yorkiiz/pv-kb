@@ -25,6 +25,13 @@
       pip install --no-cache-dir -r /app/requirements-runtime.txt -t /app/.deps \\
       -i https://mirrors.aliyun.com/pypi/simple/
 
+【为什么必须过滤 stage/app】
+Dockerfile 那条路径靠 .dockerignore 排掉构建中间产物，但本脚本是
+`tf.add(app_dir)` 整目录打包，.dockerignore **完全不生效**。200 篇语料下
+data/blocks/ 与 data/embed_cache/ 是几万个小文件、几百 MB，另一套向量
+索引又是几十 MB，全打进 layer 会让镜像暴涨、冷启动变慢。
+必须按「运行时真正会读什么」排除构建期产物，见 build_filter()。
+
 【两个必须记住的细节】
 1. 新层的 diff_id 是**未压缩 tar** 的 sha256，blob digest 是 **gz 文件**的 sha256，
    两者不能混用，否则镜像能 import、run 时报 "unexpected diff id"。
@@ -69,6 +76,42 @@ def sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
+def build_filter(keep_backend):
+    # type: (str) -> object
+    """构造 tarfile.add 用的 filter：排除构建期中间产物与非当前后端索引。
+
+    运行时真正要读的只有：pv.db / bm25.pkl / chunks.jsonl / kg.pkl /
+    kg.json / 当前后端的向量索引目录 / 文档/*.pdf（原始报告下载）/
+    data/corpus_manifest.json（src/companies.py 靠它推 39 家公司）/
+    .deps / 源码。其余都是构建期产物，200 篇规模下以百 MB 计。
+
+    embed_cache 连空目录都不用留：src/llm.py 在 import 时就执行了
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)，运行时会自己建。
+    注意别用 3.9+ 语法：部署机 python3 是 3.6.8。
+    """
+    other = "chroma" if keep_backend == "qdrant" else "qdrant"
+    drop_prefix = (
+        "data/embed_cache", "data/blocks", "data/" + other,
+    )
+
+    def _f(ti):
+        name = ti.name.replace("\\", "/")
+        rel = name[4:] if name.startswith("app/") else name
+        for p in drop_prefix:
+            if rel == p or rel.startswith(p + "/"):
+                return None
+        if rel.startswith("data/_backup_"):
+            return None
+        if rel.endswith((".log", ".pyc", ".pyo")):
+            return None
+        if any(p in ("__pycache__", ".git", ".pytest_cache", ".mypy_cache")
+               for p in rel.split("/")):
+            return None
+        return ti
+
+    return _f
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", required=True, help="containerd 里已存在的基础镜像引用")
@@ -76,6 +119,10 @@ def main() -> None:
     ap.add_argument("--ref", required=True, help="目标镜像引用，如 docker.io/library/pv-kb:0.1.6")
     ap.add_argument("--out", required=True, help="输出的 OCI tar 路径")
     ap.add_argument("--work", default="/tmp/pv-oci", help="组装工作目录")
+    ap.add_argument("--vector-backend", default="qdrant",
+                    choices=["qdrant", "chroma"],
+                    help="只保留该后端的索引目录，另一套从镜像排除（默认 qdrant；"
+                         "必须与 k8s/10-configmap.yaml 的 RAG_VECTOR_BACKEND 一致）")
     args = ap.parse_args()
 
     app_dir = os.path.join(args.stage, "app")
@@ -114,9 +161,9 @@ def main() -> None:
 
     # 2. 打新层
     layer_tar = os.path.join(work, "layer.tar")
-    print("打包 layer（%s）..." % app_dir)
+    print("打包 layer（%s），后端=%s ..." % (app_dir, args.vector_backend))
     with tarfile.open(layer_tar, "w", format=tarfile.PAX_FORMAT) as tf:
-        tf.add(app_dir, arcname="app")
+        tf.add(app_dir, arcname="app", filter=build_filter(args.vector_backend))
     diff_id = "sha256:" + sha256_file(layer_tar)
 
     layer_gz = os.path.join(work, "layer.tar.gz")

@@ -419,6 +419,75 @@ python -m src.index.vector      # 在目标存储上重建（建在哪就必须�
 `doctor.py` 会校验「索引建在哪种存储」与「当前查哪种存储」是否一致——
 这两个不一致时的症状是"索引明明重建了，检索还是老结果"，且不报任何错。
 
+### 200 篇语料：全量重建顺序与前置检查
+
+`data/corpus_manifest.json` 里已有 **200 篇 / 39 家 / 359MB** 公告 PDF，
+但**当前索引仍是 7 份年报 / 4547 chunks**。代码侧已按 39 家改造完毕：
+`src/companies.py` 是唯一真源，向量 `company` 过滤、图谱、路由、重排、
+归因校验、查询归一全部改走 `ALL_COMPANIES`（manifest 读不到时降级到 7 家
+并**打 warning**，不静默）。剩下的是离线重建这一步。
+
+> 索引在构建期产出、和代码同版本发布；Pod 启动只读，不在容器里重建。
+
+**前置检查（不写任何文件）**
+
+```bash
+python -m src.ingest.parse --plan       # 本次要解析多少篇、命中多少缓存
+python -m src.ingest.chunk --dry-run    # 切片数，不写 chunks.jsonl / pv.db
+python doctor.py                        # 15 项自检，含在线模型可达
+```
+
+**全量重建（按顺序，别跳步）**
+
+```bash
+# 1) 解析：约 1.9h，按 doc_id 分片，中断可续跑（sha256 + PARSE_VERSION 双判据）
+python -m src.ingest.parse
+
+# 2) 切片：写 chunks.jsonl 并重建 pv.db
+python -m src.ingest.chunk
+
+# 3) 一致性校验：jsonl 行数 == pv.db 行数
+python -m src.index.store --check
+
+# 4) BM25：IDF 依赖全库统计，只能全量重建，没有增量
+python -m src.index.bm25
+
+# 5) 向量索引：在线 embedding（1024 维），默认 qdrant
+python -m src.index.vector            # 切 chroma 时前置 set RAG_VECTOR_BACKEND=chroma
+
+# 6) 知识图谱：39 家公司节点，孤立公司节点不再被剪掉
+python -m src.index.kg_pv
+
+# 7) 生成新评测集并评测（绝不覆盖 7 份年报的基线报告）
+python tools/gen_eval.py --per-type 40 --out data/eval_set_v2.jsonl
+python -m src.eval.run_eval --eval-set data/eval_set_v2.jsonl \
+    --out data/eval_report.200.json --k 5 --answers
+python -m src.eval.ablation --sweep all
+```
+
+题量上百后答案层与 ablation 会跑很久，可先加 `--limit 20` 抽样冒烟，
+再跑全量。报告自带 `vector_backend` 与 `eval_set` 字段，不会和基线混淆。
+
+**三个必须盯住的风险点**
+
+1. **`chunk.py` 的分片覆盖防呆会拦你**：它比较 `文档/` 下文件数（200）和
+   blocks 里实际有分片的文档数。只要有一篇 PDF 解析失败，
+   `len(by_doc) < 200` 就会拒绝重建并提示加 `--yes`。**这时别加 `--yes`** ——
+   那会把索引从 200 篇缩成 199 篇。先查那篇 PDF 为什么没出 blocks。
+2. **`vecs = embed(texts)` 全量驻留**：约 13 万 chunks 时构建进程可能 OOM。
+   撑不住就改成分批 embed + 分批 add。这是构建流程问题，换向量库解决不了，
+   2000 篇同样要做。
+3. **`embed_cache/` 会涨到几十万小文件**：当前 7 份年报就已有 16945 文件 /
+   424MB。它只是构建期缓存，镜像里由 `tools/pack_image.py --vector-backend`
+   与 `.dockerignore` 排除，**别把它当索引制品**。
+
+**上线前必须实测内存**：`store.chunk_store()` 把全库 chunk 以 dict 常驻，
+按 200/7 外推约 13 万 chunks → dict ~369MB、BM25 ~110MB，叠运行时后 RSS
+大概率超当前 `600Mi`。但 2G 无 swap 节点上 limit 给 1Gi 曾导致整机 OOM，
+所以顺序是「重建后实测 `cgroup memory.current` → 升 worker 内存到 4G 或
+把 `chunk_store` 改成按需 SQLite 查询 → 再按实测值 ×1.5 重设
+`k8s/30-deployment.yaml`」，不要直接照抄 1Gi。
+
 ---
 
 ## 6. 实测性能

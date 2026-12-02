@@ -1,7 +1,7 @@
 """光伏产业查询路由：按问题形态选检索策略。
 
 和影视版 router.py 的差别：
-- 公司表换成光伏 7 家；新增「产业链」和「报告」两类策略，
+- 公司表换成光伏全量 39 家（src.companies.ALL_COMPANIES）；新增「产业链」和「报告」两类策略，
   这两类是光伏产业问答区别于财报问答的核心诉求；
 - 技术路线（TOPCon/HJT/BC/钙钛矿）作为独立实体类别参与路由，
   因为「HJT 和 TOPCon 谁布局多」里一个公司名都没有，纯公司表匹配会漏。
@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import re
 
-from src.index.kg_pv import CHAIN, CORE_COMPANIES, TECHS
+from src.companies import ALL_COMPANIES
+from src.index.kg_pv import CHAIN, TECHS
 
 COMPARE_WORDS = ["对比", "比较", "哪个", "谁更", "谁高", "差异", "分别", "vs", "相比",
                  "谁多", "谁少", "谁强", "优势", "劣势"]
@@ -47,7 +48,7 @@ TECH_WORDS = TECHS
 
 
 def route(query: str) -> dict:
-    companies = [c for c in CORE_COMPANIES if c in query]
+    companies = [c for c in ALL_COMPANIES if c in query]
     techs = [t for t in TECH_WORDS if t in query]
     segs = [s for s in CHAIN if s in query]
 

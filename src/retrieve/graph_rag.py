@@ -41,7 +41,9 @@ def intent_rels(query: str) -> set[str] | None:
 def link(query: str, g: nx.MultiDiGraph) -> list[str]:
     """词典精确匹配。公司优先，其次环节（含口语别名），最后技术路线。"""
     hits: list[str] = []
-    for c in kg.CORE_COMPANIES:
+    # 39 家全覆盖：漏掉的公司即使图谱里有节点也链不上，
+    # 等于这 32 家的图谱路径整体失效。
+    for c in kg.ALL_COMPANIES:
         nid = kg.node_id("Company", c)
         if c in query and g.has_node(nid):
             hits.append(nid)
