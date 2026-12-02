@@ -395,8 +395,15 @@ ONNX MiniLM（384 维），`vector_chroma.py` 用 `embedding_function=None`
 需转成「越大越好」的相似度）、点 id 转 `str`、metadata 只收标量、
 `where` 过滤无 payload 索引（大规模下按公司过滤会比 Qdrant 慢，
 这一项要在规模压测里量化）。切后端**不需要重建 embed_cache / BM25 / pv.db**，
-但必须重建向量索引，并用 `src.eval.ablation` 重扫 RRF / BLEND / W_TABLE 权重
-——分数分布变了，旧权重是另一套语料/后端下标定的。
+但必须重建向量索引，并跑一遍 `src.eval.ablation` 与 13 题评测做 go/no-go 验证。
+
+> **实测结论（2026-12-02，Qdrant → Chroma）**：两后端都是 cosine 同一量纲
+> （Chroma 的 `score = 1 - distance` 已抹平方向），top-20 召回 120/120 同位、
+> score 最大差 1e-6，**分数分布并未改变**。检索层四项指标逐项 SAME、答案层
+> 13/13、拒答 1.0；RRF / BLEND 重扫结果与 Qdrant 基线一致。因此本次迁移
+> **权重保持原值（W_RRF_BM25=0.4 / BLEND=0.7）不动**——重扫是验证动作，
+> 不是重新标定。真正需要重标权重的场景是**换 embedding 模型 / 换语料域**，
+> 而不是换一个同量纲的向量库。
 
 ### 向量索引换服务模式（多 worker / 多进程共享）
 

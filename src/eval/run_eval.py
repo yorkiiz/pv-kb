@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -152,7 +153,11 @@ def main() -> None:
     ap.add_argument("--split", default="all", choices=["all", "dev", "test"])
     args = ap.parse_args()
 
-    result = {"k": args.k}
+    # 报告必须自带后端归属：Qdrant 与 Chroma 同为 cosine 量纲时检索指标会
+    # 逐项相同，没有这个字段就分不清这份报告跑在哪个库上，go/no-go 对比
+    # 会失去证据意义（2026-12-02 迁移时踩过）。
+    result = {"k": args.k,
+              "vector_backend": os.environ.get("RAG_VECTOR_BACKEND", "qdrant").lower()}
     result["retrieval"] = eval_retrieval(args.k, args.split)
     if args.answers:
         print("\n--- 答案层（完整链路）---")

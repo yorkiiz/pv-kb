@@ -58,7 +58,7 @@ def sweep_blend(split: str, k: int) -> None:
     for b in (0.0, 0.35, 0.5, 0.7, 1.0):
         hybrid.BLEND = b
         r, m, _ = score(split, k, use_rerank=True)
-        note = {0.0: "纯 RRF 名次", 0.5: "当前默认值", 1.0: "纯特征（会崩）"}.get(b, "")
+        note = {0.0: "纯 RRF 名次", 0.7: "当前默认值", 1.0: "纯特征（会崩）"}.get(b, "")
         print(f"{b:8.2f}{r:12.3f}{m:9.3f}   {note}")
     hybrid.BLEND = old
 

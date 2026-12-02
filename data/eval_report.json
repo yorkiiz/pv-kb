@@ -1,5 +1,6 @@
 {
   "k": 5,
+  "vector_backend": "qdrant",
   "retrieval": {
     "bm25": {
       "recall@k": 0.846,
