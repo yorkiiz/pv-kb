@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import re
+from collections import OrderedDict
 
 from src.index.text_utils import tokenize
 
@@ -67,33 +68,54 @@ def split_citations(text: str) -> list[dict]:
     return out
 
 
-_CORPUS: dict[str, str] | None = None
-_CORPUS_KEY: tuple | None = None
+_COMPANY_CORPUS: OrderedDict[str, str] = OrderedDict()
+_COMPANY_CORPUS_KEY: tuple | None = None
+_COMPANY_CAP = 6          # 校验一次只看句子命中的一两家公司，6 家足够
+
+
+def _corpus_sync() -> None:
+    """库重建后丢弃所有按公司拼的语料，否则会拿旧内容判新答案。"""
+    global _COMPANY_CORPUS_KEY
+    from src.index import store as db
+    gen = db.generation()
+    if gen != _COMPANY_CORPUS_KEY:
+        _COMPANY_CORPUS.clear()
+        _COMPANY_CORPUS_KEY = gen
+
+
+def company_corpus(company: str) -> str:
+    """按公司名按需拼全文（SQL 侧过滤），LRU 只留最近 6 家。
+
+    旧实现把 39 家正文全拼进内存（实测 40.6 MB），但一次校验只看
+    句子命中的那一两家——其余几十家纯属白驻留。现在派生数据仍必须
+    覆盖该公司**全部**切片（不能只看证据池），只是加载范围缩到一家。
+    """
+    _corpus_sync()
+    hit = _COMPANY_CORPUS.get(company)
+    if hit is not None:
+        _COMPANY_CORPUS.move_to_end(company)
+        return hit
+    from src.index import store as db
+    text = "\n".join(c.get("raw_text") or c.get("text") or ""
+                     for c in db.iter_chunks(company))
+    _COMPANY_CORPUS[company] = text
+    while len(_COMPANY_CORPUS) > _COMPANY_CAP:
+        _COMPANY_CORPUS.popitem(last=False)
+    return text
 
 
 def doc_corpus() -> dict[str, str]:
-    """全量切片按 doc_id 拼成整篇，用于「这个数字到底是不是这家公司的」。
+    """兼容入口：只有显式要全量时才调用，结果不缓存、不常驻。
 
-    必须用全量而不是本次证据池：证据池只取 top-10 个切片，
-    某家公司的金额很可能在这家公司文档的其他页里。
-    只查证据池会把正确引用误判成张冠李戴——这种假阳性比漏报更伤，
-    因为它会让使用者开始怀疑整个校验机制。
+    热路径（check_company_attribution）已改成 company_corpus() 按需取，
+    不要在问答链路里再调这个函数。
     """
-    global _CORPUS, _CORPUS_KEY
     from src.index import store as db
-    gen = db.generation()
-    if _CORPUS is not None and _CORPUS_KEY == gen:
-        return _CORPUS
     buf: dict[str, list[str]] = {}
-    # 走切片库而不是直读 chunks.jsonl：数据源只能有一个。
-    # 两边各读一份时，重建了库却没重切 jsonl（或反过来）会让校验
-    # 拿"另一份数据"去判对错，症状是明明对的数字被标红。
-    for c in db.chunk_store().values():      # 已按 seq 排好
+    for c in db.iter_chunks():
         buf.setdefault(c["doc_id"], []).append(
             c.get("raw_text") or c.get("text") or "")
-    _CORPUS = {k: "\n".join(v) for k, v in buf.items()}
-    _CORPUS_KEY = gen
-    return _CORPUS
+    return {k: "\n".join(v) for k, v in buf.items()}
 
 
 def _converted_match(v: float, own_nums: list[float]) -> bool:
@@ -115,6 +137,7 @@ def _converted_match(v: float, own_nums: list[float]) -> bool:
 
 
 _OWN_NUMS: dict[str, list[float]] = {}
+_OWN_NUMS_KEY: tuple | None = None
 
 
 def _tofloat(x: str) -> float:
@@ -147,10 +170,19 @@ def check_company_attribution(sentences: list[dict],
     不把网页正文也算进「合法出处」，这类句子会被全部标红；
     一整屏红色等于把校验机制废掉——误报比漏报更伤可信度。
     """
+    global _OWN_NUMS, _OWN_NUMS_KEY
     from src.companies import ALL_COMPANIES
+    from src.index import store as db
 
+    gen = db.generation()
+    if gen != _OWN_NUMS_KEY:            # 重建库后旧数字表必须作废
+        _OWN_NUMS.clear()
+        _OWN_NUMS_KEY = gen
+
+    # 不再预拼 39 家全文：一次问答一般只命中一两家公司，
+    # 按公司名在下面按需取即可（另有 6 家 LRU 挡重复查询）。
     if docs is None:
-        docs = list(doc_corpus().items())
+        docs = []
     web = re.sub(r"\s+", "", " ".join(web_texts or ()))
 
     for s in sentences:
@@ -164,7 +196,8 @@ def check_company_attribution(sentences: list[dict],
                 if len(n.strip(".,")) >= 6]
         if not nums:
             continue
-        own = "".join(t for d, t in docs if comp in (d or ""))
+        own = ("".join(t for d, t in docs if comp in (d or ""))
+               if docs else company_corpus(comp))
         # PDF 解析出来的长数字常被换行切断（"83,775,934,838.\n98"），
         # 直接子串匹配会判成"查无此数"，把正确引用误报成错配。
         # 两边都去掉空白再比。

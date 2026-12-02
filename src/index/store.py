@@ -20,16 +20,20 @@
 3. **没有条件查询**。做「某家公司某一年的所有表格块」只能全量加载再过滤。
    有库之后这是一条 SQL。
 
-【为什么还留一份内存 dict】
-BM25 检索每次要回表取 50 条正文、重排要取 90 条。走 SQLite 是 90 次
-主键查询（每次几十微秒），够用；但正文还要被反复传给生成层和前端，
-dict 的零拷贝访问更省事。所以：**DB 是权威副本，dict 是缓存**，
-缓存键带 (mtime, size)，重建库后不用重启服务也能吃到新数据。
+【为什么改成按需 LRU（2026-12-02）】
+旧实现把 59,570 行正文一次性 SELECT 进 dict，实测常驻 163 MB。
+200 篇时整个 Pod 约 645 MB，已经卡在 K8s 600 MiB limit 上；
+2000 篇会放大到 1.6 GB。现在改成 `LazyStore`：
+**DB 是唯一权威副本，内存只留最近 512 条热块（约 1.5 MB）**。
+点查走主键 + LRU；`get_many()` 一次 SQL 批量回表；
+`values()/items()` 走流式游标，绝不把全量拉回内存。
+缓存键仍带 (mtime, size)，重建库后不用重启服务也能失效。
 
 【和旧版的关系】
-`chunk_store()` / `get()` 的签名、返回的字典字段完全没变（只多了一个 `seq`），
-所以 `pipeline` / `answer` / `app` 一行都不用改就能跑；
-`api_source` 改用 `neighbors()`，那才是这次改动的目的。
+`chunk_store()` 返回值从 dict 变成 Mapping 兼容视图，
+`__getitem__ / get / __contains__` 语义不变，`pipeline` 不用改调用；
+`bm25` 改用 `get_many()` 批量回表；
+真正需要全量的 `doc_corpus` / `_all_tables` 改成直查 SQL。
 """
 
 from __future__ import annotations
@@ -37,8 +41,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from collections import OrderedDict
+from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Iterator
 
 ROOT = Path(__file__).resolve().parents[2]  # 项目根，随文件位置推导
 DB = ROOT / "data" / "pv.db"
@@ -68,8 +73,126 @@ CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks (doc_id, seq);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
-_cache: dict[str, dict] | None = None
-_cache_key: tuple | None = None
+_MISS = object()
+_LRU_CAP = 512          # 最近 512 条热块约 1.5 MB（59,570 条全量是 163 MB）
+_SQL_MAX = 500          # SQLite 默认变量上限 999，留余量
+
+
+class LazyStore(Mapping[str, dict]):
+    """按 chunk_id 点查的切片视图：SQLite 是真相源，LRU 只是工作集。
+
+    实现 Mapping 协议，所以老代码里 `cid in store` / `store[cid]` /
+    `store.get(cid)` 全部照常工作；但 `values()` / `items()` 故意做成
+    流式游标——谁要真遍历全量，拿到的是临时对象，不会常驻内存。
+    """
+    def __init__(self, capacity: int = _LRU_CAP):
+        self._lru: OrderedDict[str, dict] = OrderedDict()
+        self._lock = threading.RLock()
+        self._cap = capacity
+        self._key = _key()
+
+    def _sync(self) -> None:
+        k = _key()
+        if k != self._key:
+            with self._lock:
+                if k != self._key:          # 双重检查，避免并发重复清空
+                    self._lru.clear()
+                    self._key = k
+
+    def _remember(self, cid: str, d: dict) -> None:
+        with self._lock:
+            self._lru[cid] = d
+            self._lru.move_to_end(cid)
+            while len(self._lru) > self._cap:
+                self._lru.popitem(last=False)
+
+    def get(self, cid: str, default=None):
+        self._sync()
+        with self._lock:
+            d = self._lru.get(cid)
+            if d is not None:
+                self._lru.move_to_end(cid)
+                return d
+        row = _conn().execute(
+            f"SELECT {', '.join(COLS)} FROM chunks WHERE chunk_id = ?", (cid,)
+        ).fetchone()
+        if row is None:
+            return default
+        d = _dict(row)
+        self._remember(cid, d)
+        return d
+
+    def get_many(self, ids) -> dict[str, dict]:
+        """批量回表：一条 SQL 取回所有 id，未命中的不出现在结果里。
+
+        BM25 每轮要取 top-50 正文，逐个点查是 50 次主键查询；
+        合成 `IN (...)` 后实测 50 条约 0.2 ms。
+        """
+        self._sync()
+        wanted = list(dict.fromkeys(ids))       # 去重保序
+        out: dict[str, dict] = {}
+        miss: list[str] = []
+        with self._lock:
+            for cid in wanted:
+                d = self._lru.get(cid)
+                if d is None:
+                    miss.append(cid)
+                else:
+                    out[cid] = d
+                    self._lru.move_to_end(cid)
+        for i in range(0, len(miss), _SQL_MAX):
+            batch = miss[i:i + _SQL_MAX]
+            ph = ",".join("?" * len(batch))
+            for row in _conn().execute(
+                f"SELECT {', '.join(COLS)} FROM chunks WHERE chunk_id IN ({ph})",
+                batch,
+            ):
+                d = _dict(row)
+                out[d["chunk_id"]] = d
+                self._remember(d["chunk_id"], d)
+        return out
+
+    def __getitem__(self, cid: str) -> dict:
+        d = self.get(cid, _MISS)
+        if d is _MISS:
+            raise KeyError(cid)
+        return d
+
+    def __contains__(self, cid: object) -> bool:
+        if not isinstance(cid, str):
+            return False
+        self._sync()
+        with self._lock:
+            if cid in self._lru:
+                return True
+        return _conn().execute(
+            "SELECT 1 FROM chunks WHERE chunk_id = ? LIMIT 1", (cid,)
+        ).fetchone() is not None
+
+    def __iter__(self) -> Iterator[str]:
+        return (r[0] for r in _conn().execute(
+            "SELECT chunk_id FROM chunks ORDER BY seq"))   # 只吐 id，不载正文
+
+    def __len__(self) -> int:
+        return count()
+
+    def values(self) -> Iterator[dict]:
+        # 流式；调用方即使 list() 也只拿到临时对象，不进 LRU
+        return iter_chunks()
+
+    def items(self):
+        return ((d["chunk_id"], d) for d in iter_chunks())
+
+    def keys(self) -> Iterator[str]:
+        return self.__iter__()
+
+    def cache_info(self) -> dict:
+        with self._lock:
+            return {"size": len(self._lru), "capacity": self._cap, "key": self._key}
+
+
+_STORE: LazyStore | None = None
+_STORE_KEY: tuple | None = None
 
 
 # ---------------------------------------------------------------- 连接
@@ -159,8 +282,8 @@ def rebuild(verbose: bool = True) -> dict:
     finally:
         c.close()
 
-    global _cache, _cache_key
-    _cache = _cache_key = None
+    global _STORE, _STORE_KEY
+    _STORE = _STORE_KEY = None
     st = DB.stat()
     if verbose:
         print(f"切片库就绪: {DB}  {meta['chunks']} 切片 / {meta['docs']} 文档 / "
@@ -201,22 +324,17 @@ def generation() -> tuple:
     return _key()
 
 
-def chunk_store() -> dict[str, dict]:
-    """全量切片，按 chunk_id 索引，**保持 seq 顺序**（dict 3.7+ 保序）。
+def chunk_store() -> LazyStore:
+    """按需切片视图（Mapping[str, dict]），DB 是真相源、LRU 是工作集。
 
-    这是缓存。缓存失效靠 (mtime, size)：重建库后进程不用重启，
+    缓存失效靠 (mtime, size)：重建库后进程不用重启，
     否则调试时会以为「重建了但行为没变」——和 BM25 那边踩过的是同一个坑。
     """
-    global _cache, _cache_key
+    global _STORE, _STORE_KEY
     k = _key()
-    if _cache is not None and _cache_key == k:
-        return _cache
-    c = _conn()
-    rows = c.execute(
-        f"SELECT {', '.join(COLS)} FROM chunks ORDER BY seq").fetchall()
-    _cache = {d["chunk_id"]: d for d in (_dict(r) for r in rows)}
-    _cache_key = k
-    return _cache
+    if _STORE is None or _STORE_KEY != k:
+        _STORE, _STORE_KEY = LazyStore(), k
+    return _STORE
 
 
 def get(chunk_id: str) -> dict | None:
@@ -297,14 +415,29 @@ def neighbors(chunk_id: str, before: int = 2, after: int = 2) -> dict:
     return {"doc_id": doc, "seq": seq, "rows": out}
 
 
-def iter_chunks() -> Iterator[dict]:
+def iter_chunks(company: str | None = None,
+                kind: str | None = None) -> Iterator[dict]:
     """流式遍历（按 seq）。给「拼全文档语料」这类只需要读一遍的场景用，
-    不经过 dict 缓存，3000 份文档时不会因为缓存而爆内存。"""
+    不经过 LRU，3000 份文档时不会因为缓存而爆内存。
+
+    `company` / `kind` 都在 **SQL 侧** 过滤：归属校验一次只看句子命中的
+    一两家公司，表格兜底只要 kind='table'，没必要把 39 家正文全读进
+    Python 再筛。
+    """
     # 独立连接：生成器会把一次读事务拉得很长，不能用线程共用那条，
     # 否则期间同一线程的任何查询都会和它抢同一个事务视图。
     c = sqlite3.connect(f"file:{DB.as_posix()}?mode=ro", uri=True, timeout=10)
     try:
-        for r in c.execute(f"SELECT {', '.join(COLS)} FROM chunks ORDER BY seq"):
+        clauses, params = [], []
+        if company:
+            clauses.append("doc_id LIKE ?")
+            params.append(f"%{company}%")
+        if kind:
+            clauses.append("kind = ?")
+            params.append(kind)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        sql = f"SELECT {', '.join(COLS)} FROM chunks{where} ORDER BY seq"
+        for r in c.execute(sql, params):
             yield _dict(r)
     finally:
         c.close()

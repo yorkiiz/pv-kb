@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import OrderedDict
 from pathlib import Path
 
 from src import llm
@@ -186,22 +187,34 @@ def verify(section_text: str, items: list[dict]) -> dict:
     }
 
 
-_ALL_TABLES: list[dict] | None = None
+_ALL_TABLES: OrderedDict[str, list[dict]] = OrderedDict()
 _ALL_TABLES_KEY: tuple | None = None
+_TABLE_CACHE_CAP = 2      # 报告一次只点名一两家公司，不值得为 6 家留 24 MB
 
 
-def _all_tables() -> list[dict]:
-    """全量表格块，按需加载一次。用于候选里没有好表时的兜底。"""
-    global _ALL_TABLES, _ALL_TABLES_KEY
+def _all_tables(company: str | None = None) -> list[dict]:
+    """表格块兜底池，按公司 LRU 缓存（只留最近 6 家）。
+
+    200 篇扩库后表格块有 31,785 条（全量约 83 MB），而兜底只在
+    「点名了公司 + 候选里没有好表」时触发，且 scan() 里本来就按
+    company 过滤——所以直接在 SQL 侧收窄到那一家，顺带保住内存。
+    """
+    global _ALL_TABLES_KEY
     from src.index import store as db
     gen = db.generation()
-    if _ALL_TABLES is not None and _ALL_TABLES_KEY == gen:
-        return _ALL_TABLES
-    # 同 attribute.doc_corpus：只认切片库这一个数据源
-    _ALL_TABLES = [c for c in db.chunk_store().values()
-                   if c.get("kind") == "table"]
-    _ALL_TABLES_KEY = gen
-    return _ALL_TABLES
+    if gen != _ALL_TABLES_KEY:
+        _ALL_TABLES.clear()
+        _ALL_TABLES_KEY = gen
+    key = company or "*"
+    hit = _ALL_TABLES.get(key)
+    if hit is not None:
+        _ALL_TABLES.move_to_end(key)
+        return hit
+    tables = list(db.iter_chunks(company=company, kind="table"))
+    _ALL_TABLES[key] = tables
+    while len(_ALL_TABLES) > _TABLE_CACHE_CAP:
+        _ALL_TABLES.popitem(last=False)
+    return tables
 
 
 def _table_score(header: list[str]) -> int:
@@ -302,7 +315,8 @@ def pick_tables(chunks: list[dict], items: list[dict], company: str | None,
     scored = scan(chunks)
     if len(scored) < max_n and company:
         seen = {t["chunk_id"] for _, t in scored}
-        extra = [x for x in scan(_all_tables()) if x[1]["chunk_id"] not in seen]
+        extra = [x for x in scan(_all_tables(company))
+                 if x[1]["chunk_id"] not in seen]
         scored += extra
     scored.sort(key=lambda x: -x[0])
     return [t for _, t in scored[:max_n]]

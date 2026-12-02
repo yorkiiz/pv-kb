@@ -162,10 +162,12 @@ class BM25:
         order = cand[np.lexsort((cand, -scores[cand]))]
 
         store = chunk_store()
+        # 一次 IN 查询取回全部 top-k 正文；逐个 .get() 是 50 次主键查询。
+        cids = [self.chunk_ids[i] for i in order]
+        got = store.get_many(cids)
         out = []
-        for rank, i in enumerate(order, 1):
-            cid = self.chunk_ids[i]
-            chunk = store.get(cid)
+        for rank, (i, cid) in enumerate(zip(order, cids), 1):
+            chunk = got.get(cid)
             if chunk is None:
                 # 索引和 chunks.jsonl 不同步时（重切片了但没重建索引），
                 # 这里不静默跳过——静默会让检索结果莫名变少，比报错难查得多。
