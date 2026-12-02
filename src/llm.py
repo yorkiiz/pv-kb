@@ -75,7 +75,9 @@ EMBED_BASE = os.environ.get(
 EMBED_KEY = os.environ.get("RAG_EMBED_KEY", "")
 CHAT_BASE = os.environ.get(
     "RAG_CHAT_BASE", "https://api.deepseek.com/v1").rstrip("/")
-CHAT_KEY = os.environ.get("RAG_CHAT_KEY", "")
+# 没单独配 chat key 时复用 embedding 的 Key：本项目两边走同一个硅基流动账号，
+# 写两处只会漏改。要拆成不同账号/厂商，显式设 RAG_CHAT_KEY 即可覆盖。
+CHAT_KEY = os.environ.get("RAG_CHAT_KEY", "").strip() or EMBED_KEY
 
 
 def _pick_model(kind: str, ollama_default: str, openai_default: str) -> str:

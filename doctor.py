@@ -48,13 +48,21 @@ def check_env() -> None:
 def check_products() -> dict:
     stat: dict = {}
 
+    blocks_dir = DATA / "blocks"
+    parts = sorted(blocks_dir.glob("*/*.jsonl")) if blocks_dir.exists() else []
     blocks = DATA / "blocks.jsonl"
-    if blocks.exists():
+    if parts:
+        n = sum(1 for p in parts for l in p.open(encoding="utf-8") if l.strip())
+        stat["blocks"] = n
+        stat["block_shards"] = len(parts)
+        add("解析产物 blocks", OK, f"{len(parts)} 个分片 / {n} 个块")
+    elif blocks.exists():
         n = sum(1 for _ in blocks.open(encoding="utf-8"))
         stat["blocks"] = n
-        add("解析产物 blocks", OK, f"{n} 个块")
+        add("解析产物 blocks", WARN,
+            f"{n} 个块（旧单文件；重跑 python -m src.ingest.parse 迁移到分片）")
     else:
-        add("解析产物 blocks", MISS, "缺 data/blocks.jsonl，先跑 python -m src.ingest.parse")
+        add("解析产物 blocks", MISS, "缺 data/blocks/，先跑 python -m src.ingest.parse")
 
     chunks = DATA / "chunks.jsonl"
     if chunks.exists():

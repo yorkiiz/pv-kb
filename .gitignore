@@ -8,6 +8,13 @@ k8s/20-secret.yaml
 k8s/*kubeconfig*
 k8s/*.pem
 
+# ---------------- 语料（可由脚本重建）----------------
+# 200 篇 PDF 共 359MB，二进制不进版本库：
+#   python tools/fetch_corpus.py     # 光伏产业链 40 家公司公告
+#   python tools/fetch_history.py    # 历史年报
+# 语料构成与来源记在 data/corpus_manifest.json（该文件要进库，是评测可复现的证据）。
+文档/
+
 # ---------------- 运行产物（可重建） ----------------
 # 460MB / 16000+ 小文件，纯缓存，重建时自动生成
 data/embed_cache/
@@ -19,8 +26,9 @@ data/pv.db
 data/bm25.pkl
 # 图谱 pickle，python -m src.index.kg_pv 重建
 data/kg.pkl
-# parse / chunk 的中间产物
+# parse / chunk 的中间产物（blocks 按 doc_id 分片 + append-only 状态清单）
 data/blocks.jsonl
+data/blocks/
 data/chunks.jsonl
 # 本地调参时留的旧索引快照
 data/_backup_*/

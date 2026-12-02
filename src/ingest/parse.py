@@ -13,10 +13,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import sys
-from collections import Counter
+import time
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import pymupdf4llm
@@ -26,7 +29,22 @@ from openpyxl import load_workbook
 ROOT = Path(__file__).resolve().parents[2]  # 项目根，随文件位置推导
 DOC_DIR = ROOT / "文档"
 OUT_DIR = ROOT / "data"
-OUT_FILE = OUT_DIR / "blocks.jsonl"
+
+# 按 doc_id 分片落盘，而不是全部汇成一个 blocks.jsonl。三个直接收益：
+#   1. 可续跑：一篇解析完立刻写盘，中断只丢当前这一篇（旧实现跑完才覆盖写，取消就全丢）
+#   2. 可增量：改一篇只重写那一个分片，不用动其余 199 篇
+#   3. 试跑安全：带 filter 的试跑只碰命中的分片，不会再把全量冲掉
+# 文件名用 sha1 而不是 doc_id 原文：doc_id 是「TCL中环：2026年半年度业绩预告」这种
+# 中文 + 全角标点的串，Windows 开发 / Linux 容器 / tar 打包三处编码不一致时容易翻车；
+# 前两位做子目录把 2000 个文件摊到 256 个目录，避开单目录大数量和杀软实时扫描。
+BLOCKS_DIR = OUT_DIR / "blocks"
+MANIFEST = BLOCKS_DIR / "_manifest.jsonl"
+LEGACY_BLOCKS = OUT_DIR / "blocks.jsonl"   # 旧的单文件，只读兼容，不再写
+
+# 解析逻辑版本。改了 parse_pdf / segment / clean_title / SECTION_PATTERNS /
+# 表格策略中的任何一个，就把这个数 +1：manifest 里版本不符的分片会在下次
+# 构建时自动全部失效，不需要人记「这次改动要不要全量重跑」。
+PARSE_VERSION = "2"
 
 SECTION_PATTERNS = [
     re.compile(r"^第[一二三四五六七八九十]+节\s*\S+"),
@@ -268,39 +286,302 @@ def parse_xlsx(path: Path, doc_id: str) -> list[dict]:
     return results
 
 
-def main() -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    files = sorted(x for x in DOC_DIR.iterdir() if x.is_file())
-    if len(sys.argv) > 1:
-        files = [f for f in files if sys.argv[1] in f.name]
+def _parse_file(path_str: str) -> tuple[str, list[dict], str]:
+    """子进程入口：解析单个文件，返回 (文件名, blocks, 错误信息)。
 
-    all_blocks = []
-    for f in files:
-        doc_id, ext = f.stem, f.suffix.lower()
-        try:
-            if ext == ".pdf":
-                blocks = parse_pdf(f, doc_id)
-            elif ext == ".docx":
-                blocks = parse_docx(f, doc_id)
-            elif ext in (".xlsx", ".xls"):
-                blocks = parse_xlsx(f, doc_id)
-            else:
-                print(f"[skip] {f.name}")
-                continue
-        except Exception as e:
-            print(f"[FAIL] {f.name}: {type(e).__name__} {e}")
-            continue
+    必须是模块级函数——ProcessPoolExecutor 要把函数名序列化后发给子进程，
+    定义在 main() 里会 pickle 失败。
+    """
+    f = Path(path_str)
+    doc_id, ext = f.stem, f.suffix.lower()
+    try:
+        if ext == ".pdf":
+            blocks = parse_pdf(f, doc_id)
+        elif ext == ".docx":
+            blocks = parse_docx(f, doc_id)
+        elif ext in (".xlsx", ".xls"):
+            blocks = parse_xlsx(f, doc_id)
+        else:
+            return f.name, [], "skip"
+    except Exception as e:                     # noqa: BLE001
+        return f.name, [], f"{type(e).__name__} {e}"
+    for b in blocks:
+        b["source"] = f.name
+    return f.name, blocks, ""
+
+
+def _doc_hash(doc_id: str) -> str:
+    return hashlib.sha1(doc_id.encode("utf-8")).hexdigest()
+
+
+def block_path(doc_id: str) -> Path:
+    h = _doc_hash(doc_id)
+    return BLOCKS_DIR / h[:2] / f"{h[:16]}.jsonl"
+
+
+def _sha256(path: Path, chunk: int = 1 << 20) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fp:
+        for blk in iter(lambda: fp.read(chunk), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def write_blocks(doc_id: str, blocks: list[dict]) -> Path:
+    """一篇一文件，先写 .tmp 再原子 rename。
+
+    rename 是同分区内的原子操作：要么看到旧分片，要么看到完整新分片，
+    不会出现「解析到一半断电留下半个文件、却被当成已完成」的脏数据。
+    """
+    p = block_path(doc_id)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".jsonl.tmp")
+    with tmp.open("w", encoding="utf-8") as fp:
         for b in blocks:
-            b["source"] = f.name
-        all_blocks.extend(blocks)
-        chars = sum(len(b["text"]) for b in blocks)
-        tables = sum(1 for b in blocks if b["kind"] == "table")
-        print(f"[ok] {f.name}: {len(blocks)} blocks / {chars} 字 / {tables} 表格块")
-
-    with OUT_FILE.open("w", encoding="utf-8") as fp:
-        for b in all_blocks:
             fp.write(json.dumps(b, ensure_ascii=False) + "\n")
-    print(f"\n总计 {len(all_blocks)} blocks -> {OUT_FILE}")
+        fp.flush()
+        os.fsync(fp.fileno())
+    tmp.replace(p)
+    return p
+
+
+def load_manifest() -> dict[str, dict]:
+    """读 append-only 状态；后写覆盖先写，_deleted 是墓碑。
+
+    用 jsonl 追加而不是整份 JSON 重写：2000 篇时每次只落一行，不必每解析
+    一篇就重写几 MB 状态文件；中断留下的半行直接跳过，不影响已完成的记录。
+    """
+    if not MANIFEST.exists():
+        return {}
+    out: dict[str, dict] = {}
+    with MANIFEST.open(encoding="utf-8") as fp:
+        for line in fp:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            doc_id = rec.get("doc_id")
+            if not doc_id:
+                continue
+            if rec.get("_deleted"):
+                out.pop(doc_id, None)
+            else:
+                out[doc_id] = rec
+    return out
+
+
+def append_manifest(rec: dict) -> None:
+    MANIFEST.parent.mkdir(parents=True, exist_ok=True)
+    with MANIFEST.open("a", encoding="utf-8") as fp:
+        fp.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        fp.flush()
+        os.fsync(fp.fileno())
+
+
+def _todo_reason(f: Path, old: dict | None, force: bool) -> tuple[str, str]:
+    """返回 (重解析原因, 内容 sha256)；空原因 = 命中缓存。
+
+    两个彼此独立的失效源：内容变了看 sha256（每篇不同，没有「全局最新值」），
+    逻辑变了看 PARSE_VERSION（全局一个）。合成一个 flag 解释不通。
+    """
+    digest = _sha256(f)
+    if force:
+        return "force", digest
+    if not old:
+        return "new", digest
+    if old.get("parse_version") != PARSE_VERSION:
+        return "logic", digest
+    if old.get("sha256") != digest:
+        return "content", digest
+    if not block_path(f.stem).exists():
+        return "missing", digest
+    return "", digest
+
+
+def _commit(f: Path, blocks: list[dict], err: str, digest: str) -> int:
+    """解析成功 → 分片落盘 → 再写状态。顺序绝不能反。
+
+    先写状态后落盘，中断后会永久跳过一篇没产物的文档，是最难查的脏数据。
+    """
+    if err or not blocks:
+        return 0
+    write_blocks(f.stem, blocks)
+    append_manifest({
+        "doc_id": f.stem,
+        "source": f.name,
+        "sha256": digest,
+        "size": f.stat().st_size,
+        "blocks": len(blocks),
+        "parse_version": PARSE_VERSION,
+        "parsed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    })
+    return len(blocks)
+
+
+def _prune(orphans: list[str], do_it: bool) -> None:
+    if not orphans or not do_it:
+        return
+    for doc_id in orphans:
+        p = block_path(doc_id)
+        if p.exists():
+            p.unlink()
+        append_manifest({"doc_id": doc_id, "_deleted": True,
+                         "parsed_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+    print(f"已清理 {len(orphans)} 个孤儿分片")
+
+
+def import_legacy() -> int:
+    """一次性迁移：把旧的单文件 blocks.jsonl 拆成 doc_id 分片。
+
+    旧格式没记源文件 sha256，无法证明分片内容与当前 PDF 一致，所以 manifest
+    里 sha256 留空 —— 下次构建会判为 content 变更并自动重新解析一次。宁可
+    多跑一次，也不要把不确定来源的数据标成「已完成」。
+    """
+    if not LEGACY_BLOCKS.exists():
+        return 0
+    by_doc: dict[str, list[dict]] = defaultdict(list)
+    for line in LEGACY_BLOCKS.open(encoding="utf-8"):
+        line = line.strip()
+        if line:
+            b = json.loads(line)
+            by_doc[b["doc_id"]].append(b)
+    done = load_manifest()
+    for doc_id, blocks in sorted(by_doc.items()):
+        if doc_id in done:
+            continue          # 已经解析过的分片是权威的，别用旧数据覆盖
+        write_blocks(doc_id, blocks)
+        append_manifest({
+            "doc_id": doc_id,
+            "source": blocks[0].get("source") or f"{doc_id}.pdf",
+            "sha256": "",
+            "size": 0,
+            "blocks": len(blocks),
+            "parse_version": PARSE_VERSION,
+            "parsed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "imported": True,
+        })
+    return len(by_doc)
+
+
+def main() -> None:
+    """解析 文档/ 下文件 -> 按 doc_id 分片的 blocks + append-only manifest。
+
+    人不选「全量还是增量」，由 sha256（内容）+ PARSE_VERSION（逻辑）两个
+    独立判据自动推导：改一篇 PDF 只重解析那一篇，改解析逻辑则全部失效。
+
+    用法：
+        python -m src.ingest.parse                 # 自动推导，只处理失效的
+        python -m src.ingest.parse 光伏            # 只处理文件名含「光伏」的
+        python -m src.ingest.parse --plan         # 只打印本次会处理哪些，不执行
+        python -m src.ingest.parse --force        # 忽略指纹，全部重解析
+        python -m src.ingest.parse --prune        # 清理目录里已删除文档的分片
+        python -m src.ingest.parse --import-legacy  # 把旧 blocks.jsonl 拆成分片
+        python -m src.ingest.parse --jobs 1       # 强制串行（排障用）
+    """
+    import argparse
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("filter", nargs="?", default="", help="只解析文件名含该词的文件")
+    ap.add_argument("--jobs", type=int, default=0, help="并行进程数，0=按 CPU 自动")
+    ap.add_argument("--force", action="store_true", help="忽略指纹，全部重解析")
+    ap.add_argument("--plan", action="store_true", help="只打印计划，不执行")
+    ap.add_argument("--prune", action="store_true", help="清理已删除文档的分片")
+    ap.add_argument("--import-legacy", action="store_true",
+                    help="把旧 data/blocks.jsonl 拆成分片（一次性迁移）")
+    args = ap.parse_args()
+
+    if args.import_legacy:
+        n = import_legacy()
+        print(f"已从旧单文件迁移 {n} 篇到 {BLOCKS_DIR}/（sha256 留空，下次会重解析一次）")
+        return
+
+    files = sorted(x for x in DOC_DIR.iterdir() if x.is_file())
+    if args.filter:
+        files = [f for f in files if args.filter in f.name]
+    if not files:
+        print("没有待解析文件")
+        return
+
+    manifest = load_manifest()
+    todo: list[tuple[Path, str, str]] = []
+    skipped = 0
+    for f in files:
+        reason, digest = _todo_reason(f, manifest.get(f.stem), args.force)
+        if reason:
+            todo.append((f, reason, digest))
+        else:
+            skipped += 1
+
+    live = {f.stem for f in DOC_DIR.iterdir() if f.is_file()}
+    orphans = [d for d in manifest if d not in live]
+    by_reason = Counter(r for _, r, _ in todo)
+    print(f"共 {len(files)} 个文件：待处理 {len(todo)}"
+          + ("（" + " / ".join(f"{k} {v}" for k, v in by_reason.items()) + "）" if todo else "")
+          + f"，命中缓存 {skipped}")
+    if orphans:
+        print(f"目录中已不存在 {len(orphans)} 篇（分片仍保留"
+              + ("，本次将清理" if args.prune else "，加 --prune 清理") + "）")
+
+    if args.plan:
+        for f, r, _ in todo[:20]:
+            print(f"  [{r}] {f.name}")
+        if len(todo) > 20:
+            print(f"  ... 其余 {len(todo) - 20} 篇省略")
+        return
+    if not todo:
+        print("没有需要解析的文件，退出")
+        _prune(orphans, args.prune)
+        return
+
+    # 默认串行。实测 pymupdf4llm 内部已多线程，进程级并行只会争抢物理核：
+    # 6 进程时每页 CPU 消耗从 0.29s 涨到 1.9s（6.5 倍），总耗时反而更长。
+    # 单进程 23681 页约 2 小时，这是稳定值；--jobs 2 以上别再试。
+    jobs = args.jobs or 1
+    print(f"开始解析 {len(todo)} 个文件，并行 {jobs} 进程\n")
+    t0 = time.time()
+    total_blocks = total_tables = 0
+
+    if jobs == 1:
+        for i, (f, _, digest) in enumerate(todo, 1):
+            name, blocks, err = _parse_file(str(f))
+            n = _commit(f, blocks, err, digest)
+            total_blocks += n
+            total_tables += sum(1 for b in blocks if b["kind"] == "table")
+            _report(name, blocks, err, i, len(todo), t0)
+    else:
+        with ProcessPoolExecutor(max_workers=jobs) as ex:
+            futures = {ex.submit(_parse_file, str(f)): (f, digest)
+                       for f, _, digest in todo}
+            for i, fut in enumerate(as_completed(futures), 1):
+                f, digest = futures[fut]
+                name, blocks, err = fut.result()
+                n = _commit(f, blocks, err, digest)
+                total_blocks += n
+                total_tables += sum(1 for b in blocks if b["kind"] == "table")
+                _report(name, blocks, err, i, len(todo), t0)
+
+    print(f"\n本次落盘 {total_blocks} blocks / {total_tables} 表格块 "
+          f"-> {BLOCKS_DIR}/  ({time.time() - t0:.0f}s)")
+    print(f"状态清单：{MANIFEST}")
+    _prune(orphans, args.prune)
+
+
+def _report(name: str, blocks: list[dict], err: str, done: int, total: int,
+            t0: float) -> None:
+    if err == "skip":
+        print(f"[{done}/{total}] [skip] {name}")
+        return
+    if err:
+        print(f"[{done}/{total}] [FAIL] {name}: {err[:80]}")
+        return
+    chars = sum(len(b["text"]) for b in blocks)
+    tables = sum(1 for b in blocks if b["kind"] == "table")
+    print(f"[{done}/{total}] [ok] {name[:52]}: {len(blocks)} 块 / {chars} 字 / "
+          f"{tables} 表  ({time.time() - t0:.0f}s)")
 
 
 if __name__ == "__main__":

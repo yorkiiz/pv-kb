@@ -4,6 +4,7 @@
 .env.*
 data/embed_cache/
 data/blocks.jsonl
+data/blocks/
 data/_backup_*/
 .git/
 .vscode/

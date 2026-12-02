@@ -19,12 +19,42 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]  # 项目根，随文件位置推导
-BLOCKS = ROOT / "data" / "blocks.jsonl"
+BLOCKS_DIR = ROOT / "data" / "blocks"        # 新：按 doc_id 分片
+BLOCKS = ROOT / "data" / "blocks.jsonl"      # 旧：单文件，仅迁移期回退
 OUT = ROOT / "data" / "chunks.jsonl"
 
 CHUNK_SIZE = 520
 OVERLAP = 80
 MAX_SIZE = 900
+
+
+def iter_blocks() -> list[dict]:
+    """读 blocks：优先按 doc_id 分片，回退旧的单文件（迁移期兼容）。
+
+    分片路径排过序，再按 doc_id 排序消费：不管解析完成的先后、也不管
+    sha1 目录名，每次重建得到的 chunk 顺序都一致。顺序不稳会让 pv.db
+    的 rowid 漂移，diff 时全是噪音，演示时引用位置也会变。
+
+    `_manifest.jsonl` 在 blocks/ 根目录，不匹配 `*/*.jsonl`，不会被误读。
+    """
+    out: list[dict] = []
+    parts = sorted(BLOCKS_DIR.glob("*/*.jsonl")) if BLOCKS_DIR.exists() else []
+    if parts:
+        for p in parts:
+            with p.open(encoding="utf-8") as fp:
+                for line in fp:
+                    line = line.strip()
+                    if line:
+                        out.append(json.loads(line))
+        return out
+    if BLOCKS.exists():
+        print(f"[warn] 未找到分片目录 {BLOCKS_DIR}，回退读 {BLOCKS}（旧格式）")
+        with BLOCKS.open(encoding="utf-8") as fp:
+            for line in fp:
+                line = line.strip()
+                if line:
+                    out.append(json.loads(line))
+    return out
 
 
 def make_header(b: dict) -> str:
@@ -62,13 +92,37 @@ def split_long(text: str, size: int, overlap: int) -> list[str]:
 
 
 def main() -> None:
-    blocks = [json.loads(l) for l in BLOCKS.open(encoding="utf-8")]
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true",
+                    help="只统计切片，不写 chunks.jsonl、不重建 pv.db")
+    ap.add_argument("--yes", action="store_true",
+                    help="blocks 覆盖不全时仍然重建（会缩小现有索引）")
+    args = ap.parse_args()
+
+    blocks = iter_blocks()
+    if not blocks:
+        print("没有读到任何 block，先跑 python -m src.ingest.parse")
+        return
     by_doc: dict[str, list[dict]] = defaultdict(list)
     for b in blocks:
         by_doc[b["doc_id"]].append(b)
 
+    # 防呆：分片是增量构建的，随时可能只解析了一部分。此时直接切片会把
+    # chunks.jsonl 从全量缩成已解析的那几篇，pv.db 跟着重建，线上检索质量骤降。
+    doc_dir = ROOT / "文档"
+    total_docs = len([f for f in doc_dir.iterdir() if f.is_file()]) if doc_dir.exists() else 0
+    if not args.dry_run and total_docs and len(by_doc) < total_docs:
+        print(f"[warn] blocks 只覆盖 {len(by_doc)}/{total_docs} 份文档，"
+              f"直接切片会把索引缩到 {len(by_doc)} 篇。")
+        if not args.yes:
+            print("       先把 parse 跑完；确认就是要重建，加 --yes。")
+            return
+
     chunks: list[dict] = []
-    for doc_id, blks in by_doc.items():
+    for doc_id in sorted(by_doc):
+        blks = by_doc[doc_id]
         buf: list[str] = []
         buf_meta: dict = {}
 
@@ -144,17 +198,22 @@ def main() -> None:
     dup = len(chunks) - len(uniq)
     chunks = list(uniq.values())
 
-    with OUT.open("w", encoding="utf-8") as fp:
-        for c in chunks:
-            fp.write(json.dumps(c, ensure_ascii=False) + "\n")
-
     by_doc_cnt: dict[str, int] = defaultdict(int)
     for c in chunks:
         by_doc_cnt[c["doc_id"]] += 1
-    print(f"总计 {len(chunks)} chunks, 平均 {sum(len(c['text']) for c in chunks)//len(chunks)} 字符"
+    print(f"总计 {len(blocks)} blocks / {len(by_doc)} 文档 -> {len(chunks)} chunks, "
+          f"平均 {sum(len(c['text']) for c in chunks)//len(chunks)} 字符"
           + (f"（去掉 {dup} 个内容完全相同的重复块）" if dup else ""))
     for k, v in sorted(by_doc_cnt.items(), key=lambda x: -x[1]):
         print(f"  {k}: {v}")
+
+    if args.dry_run:
+        print("[dry-run] 未写 chunks.jsonl、未重建 pv.db")
+        return
+
+    with OUT.open("w", encoding="utf-8") as fp:
+        for c in chunks:
+            fp.write(json.dumps(c, ensure_ascii=False) + "\n")
     print(f"-> {OUT}")
 
     # 落库。切片库是下游唯一的权威副本：切片一改就必须同步，
