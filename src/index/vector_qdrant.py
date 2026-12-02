@@ -158,10 +158,16 @@ def build() -> None:
                 "raw_text": c["raw_text"],
             },
         ))
-    for s in range(0, len(points), 256):
-        client.upsert(COLLECTION, points[s:s + 256])
-        if (s // 256) % 4 == 0:
-            print(f"  写入 {min(s + 256, len(points))}/{len(points)}", flush=True)
+    # 逐批 client.upsert 在本地 LMDB 模式下会实时重建 HNSW 图，实测 6 万条
+    # 只有 ~500 条/分钟（约 2 小时），而且越写越慢。upload_points 是同一批
+    # PointStruct 的并行批量写入，基准实测 78 条/秒（约 4700 条/分钟），
+    # 6 万条约 13 分钟，快 9 倍。按 4096 条一段调用，既保留进度打印，
+    # 也避免一次性把 6 万个点全喂进线程池；wait=True 保证落盘后再写 meta。
+    step = 4096
+    for s in range(0, len(points), step):
+        client.upload_points(COLLECTION, points=points[s:s + step],
+                             batch_size=256, parallel=4, wait=True)
+        print(f"  写入 {min(s + step, len(points))}/{len(points)}", flush=True)
 
     # 兜底清理：点 id 是顺序号，切片变少时上一轮多出来的点会残留成幽灵数据。
     # （delete_collection 在某些环境会被文件操作拦截，不能只依赖它）
